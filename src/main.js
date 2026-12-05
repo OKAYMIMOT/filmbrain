@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, safeStorage, shell } = require('electron'); const path = require('path');
 const open = require('./db'), ai = require('./ai'), rules = require('./rules'), { ingest } = require('./ingest'), { parseScript } = require('./script');
 const google = require('./google');
+const { parseStoryboard, isStoryboard } = require('./production_input');
 const hybrid = { classify: async (k, n, t) => { const r = rules.classify(n, t); if (!k || r.confidence >= 0.8) return r; try { return await ai.classify(k, n, t); } catch { return r; } } };
 let db; const key = () => {
   if (process.env.ANTHROPIC_API_KEY) return process.env.ANTHROPIC_API_KEY;
@@ -14,6 +15,7 @@ const REQUIRED = { development: ['script', 'agency_brief'], 'pre-production': ['
 
 app.whenReady().then(async () => {
   db = await open(path.join(app.getPath('userData'), 'project.db'));
+  for (const sql of ['ALTER TABLE scenes ADD COLUMN day_hint INTEGER','ALTER TABLE scenes ADD COLUMN frames TEXT','ALTER TABLE scenes ADD COLUMN requirements TEXT']) { try { db.exec(sql); } catch {} }
   const win = new BrowserWindow({ width: 1280, height: 820, webPreferences: { preload: path.join(__dirname, 'preload.js') } });
   win.loadFile(path.join(__dirname, '../renderer/index.html'));
 });
@@ -61,7 +63,12 @@ ipcMain.handle('reject', wrap(id => db.prepare("UPDATE documents SET status='rej
 // Approving a script parses it into scenes (deterministic), then proposes elements via AI.
 ipcMain.handle('approve', wrap(async id => {
   const d = db.prepare('SELECT * FROM documents WHERE id=?').get(id);
-  if (d.kind === 'script') {
+  if (d.kind === 'storyboard' || isStoryboard(d.name,d.text)) {
+    const items=parseStoryboard(d.text,d.name); if(!items.length) throw new Error('No storyboard scene/shot rows found. Expected rows such as 1-1 or 12-3.');
+    if(d.kind!=='storyboard') db.prepare("UPDATE documents SET kind='storyboard',stage='pre-production' WHERE id=?").run(id);
+    const ins=db.prepare('INSERT INTO scenes(doc_id,number,heading,int_ext,location,tod,body,characters,eighths,day_hint,frames,requirements) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(doc_id,number) DO UPDATE SET heading=excluded.heading,location=excluded.location,tod=excluded.tod,body=excluded.body,characters=excluded.characters,day_hint=excluded.day_hint,frames=excluded.frames,requirements=excluded.requirements,version=version+1');
+    db.transaction(()=>items.forEach(s=>ins.run(id,s.number,s.heading,s.int_ext,s.location,s.tod,s.body,JSON.stringify(s.characters),0,s.day_hint,JSON.stringify(s.frames),JSON.stringify(s.requirements))))();
+  } else if (d.kind === 'script') {
     const scenes = parseScript(d.text); if (!scenes.length) throw new Error('No scene headings found (expected INT./EXT. lines).');
     db.prepare("UPDATE documents SET status='superseded' WHERE kind='script' AND status='approved' AND id!=?").run(id);
     const ins = db.prepare('INSERT INTO scenes(doc_id,number,heading,int_ext,location,tod,body,characters,eighths) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(doc_id,number) DO UPDATE SET body=excluded.body, heading=excluded.heading, version=version+1');
@@ -69,7 +76,7 @@ ipcMain.handle('approve', wrap(async id => {
   }
   db.prepare("UPDATE documents SET status='approved' WHERE id=?").run(id);
   db.prepare('INSERT INTO history(action,detail) VALUES(?,?)').run('approve', `${d.name} (${d.kind})`); return true; }));
-ipcMain.handle('scenes', wrap(() => db.prepare("SELECT * FROM scenes WHERE doc_id IN (SELECT id FROM documents WHERE kind='script' AND status='approved') ORDER BY CAST(number AS INTEGER), number").all().map(s => ({ ...s, characters: JSON.parse(s.characters || '[]'), elements: db.prepare('SELECT * FROM elements WHERE scene_id=?').all(s.id) }))));
+ipcMain.handle('scenes', wrap(() => db.prepare("SELECT * FROM scenes WHERE doc_id IN (SELECT id FROM documents WHERE kind IN ('script','storyboard') AND status='approved') ORDER BY CAST(number AS INTEGER), number").all().map(s => ({ ...s, characters: JSON.parse(s.characters || '[]'), elements: db.prepare('SELECT * FROM elements WHERE scene_id=?').all(s.id) }))));
 const setting = (k, d) => { const v = db.prepare('SELECT value FROM settings WHERE key=?').get(k)?.value; return v == null ? d : JSON.parse(v); };
 ipcMain.handle('breakdown', wrap(async mode => {
   const todo = mode === 'ai' ? db.prepare('SELECT * FROM scenes').all() : db.prepare('SELECT * FROM scenes WHERE id NOT IN (SELECT scene_id FROM elements)').all(); let n = 0;
@@ -87,8 +94,21 @@ ipcMain.handle('history', wrap(() => db.prepare('SELECT * FROM history ORDER BY 
 ipcMain.handle('exportCsv', wrap(type => {
   if (type === 'schedule') {
     const days = loadDays();
-    const lines = ['Day,Date,Type,Locations,Scenes,Eighths,EstHours,CompanyMoves,Cast'];
-    for (const d of days) lines.push([d.number, d.date, d.type, `"${d.locations.join(' -> ')}"`, `"${d.scenes.join(' ')}"`, d.eighths, d.timing?.totalHours || '', d.timing?.companyMoves || 0, `"${(d.cast || []).join(', ')}"`].join(','));
+    const csv = row => row.map(v => `"${String(v??'').replace(/"/g,'""')}"`).join(',');
+    const lines = [];
+    for (const d of days) {
+      lines.push(csv([`DAY ${d.storyboardDay||d.number}`,d.date,`${d.type||'DAY'} SHOOT`,(d.locations||[]).join(' · '),'']));
+      lines.push(csv(['FRAMES','SCENE DESCRIPTION','CAST','TIMES','SCENE REQUIREMENTS']));
+      for(const e of d.events||[]) {
+        if(['Production Call','Breakfast RTS','General Crew Call','Lunch','Camera Wrap','Crew Out'].includes(e.kind)) lines.push(csv([e.kind,'','',e.start===e.end?e.start:`${e.start}–${e.end}`,'']));
+        else if(e.kind==='Company Move') lines.push(csv(['',`COMPANY MOVE · ${e.location}`,'',`${e.start}–${e.end}`,'Move to next setup']));
+        else if(e.kind==='SET'||e.kind==='SHOOT') {
+          lines.push(csv(['',`${e.location} · Scenes ${(e.sceneNumbers||[]).join(', ')}`,'',`${e.start}–${e.end} · ${e.kind}`,e.type||'']));
+          if(e.kind==='SHOOT') for(const s of e.scenes||[]) lines.push(csv([(s.frames||[]).map(f=>`${f.id}${f.frame?` ${f.frame}`:''}`).join('\n')||s.number,`${s.number} · ${s.heading||''}`,(s.characters||[]).join('\n'),'',[...(s.requirements||[]),...(s.frames||[]).flatMap(f=>f.requirements||[])].join('\n')]));
+        }
+      }
+      lines.push('');
+    }
     const out = path.join(app.getPath('documents'), 'FilmBrain_Schedule.csv');
     fs.writeFileSync(out, lines.join('\n'));
     return out;
@@ -109,17 +129,19 @@ ipcMain.handle('stage', wrap(() => {
 const { schedule } = require('./scheduler'), { sunTimes } = require('./sun'), { callSheetHTML } = require('./callsheet'), { fetchWeather } = require('./weather'), { estimateDayTiming } = require('./grading');
 const fs = require('fs');
 const db_ready = () => db.exec("CREATE TABLE IF NOT EXISTS shoot_days(id INTEGER PRIMARY KEY, number INTEGER, date TEXT, json TEXT)");
-const loadScenes = () => db.prepare("SELECT * FROM scenes WHERE doc_id IN (SELECT id FROM documents WHERE kind='script' AND status='approved') ORDER BY CAST(number AS INTEGER), number").all().map(s => ({ ...s, characters: JSON.parse(s.characters || '[]') }));
-ipcMain.handle('schedule', wrap(o => { db_ready(); const sc = loadScenes(); if (!sc.length) throw new Error('No scenes yet. Approve a script first.');
-  const r = schedule(sc, o), els = elsByScene(), scMap = new Map(sc.map(s => [String(s.number), s]));
-  r.days.forEach(d => { d.timing = estimateDayTiming(d.scenes.map(n => scMap.get(String(n))).filter(Boolean), els); });
+const loadScenes = () => db.prepare("SELECT s.*,d.kind source_kind,d.name source_name FROM scenes s JOIN documents d ON d.id=s.doc_id WHERE d.status='approved' AND d.kind IN ('script','storyboard') ORDER BY d.id,s.id").all().map(s => ({ ...s, characters: JSON.parse(s.characters || '[]'), frames:JSON.parse(s.frames||'[]'), requirements:JSON.parse(s.requirements||'[]') }));
+  ipcMain.handle('schedule', wrap(o => { db_ready(); const sc = loadScenes(); if (!sc.length) throw new Error('Add production attachments and approve them. A screenplay is optional.');
+  const hasBoards=sc.some(s=>s.source_kind==='storyboard');
+  let r;
+  if(hasBoards){const {scheduleProduction}=require('./production_scheduler');const uniq=new Map();for(const s of sc.filter(x=>x.source_kind==='storyboard')){const key=`${s.day_hint||'?'}/${String(s.number).toUpperCase()}`;if(!uniq.has(key))uniq.set(key,{...s});else{const v=uniq.get(key);v.frames=[...new Map([...v.frames,...s.frames].map(f=>[`${f.id}|${f.description}|${f.frame}`,f])).values()];v.requirements=[...new Set([...v.requirements,...s.requirements])];v.characters=[...new Set([...v.characters,...s.characters])];}}r=scheduleProduction([...uniq.values()],o)}
+  else {r=schedule(sc,o);const els=elsByScene(),scMap=new Map(sc.map(s=>[String(s.number),s]));r.days.forEach(d=>{d.timing=estimateDayTiming(d.scenes.map(n=>scMap.get(String(n))).filter(Boolean),els)})}
   db.exec('DELETE FROM shoot_days'); const ins = db.prepare('INSERT INTO shoot_days(number,date,json) VALUES(?,?,?)');
   db.transaction(() => r.days.forEach(d => ins.run(d.number, d.date, JSON.stringify(d))))();
   db.prepare('INSERT INTO history(action,detail) VALUES(?,?)').run('schedule', `${r.days.length} days, ${r.warnings.length} warnings`); return r; }));
 ipcMain.handle('callsheet', wrap(async (num, info) => { db_ready(); const row = db.prepare('SELECT json FROM shoot_days WHERE number=?').get(num); if (!row) throw new Error('Day not found.');
   const day = JSON.parse(row.json), sun = (info.lat != null && info.lon != null) ? sunTimes(new Date(day.date + 'T00:00:00Z'), info.lat, info.lon) : null;
   const weather = await fetchWeather(day.date, info.lat, info.lon);
-  const html = callSheetHTML(day, loadScenes(), { ...info, weather }, sun), w = new BrowserWindow({ show: false });
+  const html = callSheetHTML(day, loadScenes(), { ...info, weather, totalDays:loadDays().length }, sun), w = new BrowserWindow({ show: false });
   await w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)); const pdf = await w.webContents.printToPDF({ pageSize: 'Letter' }); w.destroy();
   const out = path.join(app.getPath('documents'), `CallSheet_Day${num}_${day.date}.pdf`); fs.writeFileSync(out, pdf); return out; }));
 
