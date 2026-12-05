@@ -14,7 +14,21 @@ button.b{background:none;border:1px solid var(--line);color:inherit;padding:4px 
 button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .chip{display:inline-block;border:1px solid var(--line);border-radius:3px;padding:1px 7px;margin:2px 4px 2px 0;font-size:12px}.chip.proposed{border-style:dashed;color:var(--warn)}.chip.approved{color:var(--ok)}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}.ok{color:var(--ok)}.no{color:var(--mute)}
-@media(max-width:700px){body{grid-template-columns:1fr}nav{border:0}}
+.sched-hero{text-align:center;max-width:760px;margin:8px auto 18px}.sched-hero h1{font-size:28px;margin:0 0 6px;letter-spacing:-.02em}
+.sched-drop{border:2px dashed #cbd5e1;border-radius:14px;padding:26px 20px;text-align:center;background:var(--bg);max-width:760px;margin:0 auto 14px}
+.sched-drop.over{border-color:#2f54eb;background:rgba(47,84,235,.04)}
+.sched-steps{text-align:center;font-size:12px;color:var(--mute);margin:10px 0 18px}.sched-steps b{color:#2f54eb}
+.sched-card{border:1px solid var(--line);border-radius:14px;max-width:860px;margin:0 auto;overflow:hidden}
+.sched-head{display:flex;justify-content:space-between;align-items:center;padding:16px 20px;border-bottom:1px solid var(--line);gap:12px;flex-wrap:wrap}
+.sched-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;padding:14px 20px;border-bottom:1px solid var(--line)}
+.sched-day{display:flex;justify-content:space-between;align-items:center;padding:14px 20px;border-bottom:1px solid var(--line);gap:12px;flex-wrap:wrap}
+.sched-foot{display:flex;justify-content:space-between;align-items:center;padding:14px 20px;gap:12px;flex-wrap:wrap}
+.pill-ok{background:#e6f4ea;color:#137333;padding:3px 10px;border-radius:99px;font-size:12px;font-weight:600}
+.pill-loc{background:#e8f0fe;color:#1967d2;padding:4px 10px;border-radius:6px;font-size:12px;font-weight:500}
+.pill-sc{background:rgba(128,128,128,.1);padding:4px 10px;border-radius:6px;font-size:12px}
+.pill-warn{background:#fef3c7;color:#b45309;padding:4px 10px;border-radius:6px;font-size:12px;font-weight:500}
+.btn-pri{background:#2f54eb;color:#fff;border:0;padding:8px 18px;border-radius:8px;cursor:pointer;font:inherit;font-weight:600}
+@media(max-width:700px){body{grid-template-columns:1fr}nav{border:0}.sched-stats{grid-template-columns:repeat(2,1fr)}}
 </style>
 <nav><b>FilmBrain</b><button data-t="inbox" class="on">Inbox</button><button data-t="scenes">Scenes</button><button data-t="sched">Schedule</button><button data-t="rep">Reports</button><button data-t="stage">Stage</button><button data-t="set">Settings</button></nav>
 <main><div id="drop" tabindex="0">Drop scripts, briefs, cast lists, permits, or anything else for this shoot</div><div id="v"></div></main>
@@ -48,28 +62,36 @@ async function render(){
   v.querySelectorAll('[data-ul]').forEach(a=>a.onclick=async e=>{e.preventDefault();await unwrap(fb.element(+a.dataset.ul,'approved'));render()});
   v.querySelectorAll('[data-x]').forEach(a=>a.onclick=async e=>{e.preventDefault();await unwrap(fb.element(+a.dataset.x,'deleted'));render()});
   v.querySelectorAll('[data-add]').forEach(b=>b.onclick=async()=>{const name=prompt('Element name (e.g. Rain tower, Steadicam):');if(!name)return;const cat=prompt('Category (props, wardrobe, sfx, vehicles, animals, stunts, camera):','props')||'props';await unwrap(fb.addElement(+b.dataset.add,cat.trim(),name.trim()));render()})}
- if(tab==='sched'){v.innerHTML=`<div class="row"><label>Start <input type="date" id="sd"></label><label>Max pages/day <input type="number" id="cp" value="8" min="1" style="width:60px"></label><label>Lat <input id="la" size="8"></label><label>Lon <input id="lo" size="8"></label></div>
-  <div class="row"><label>Project Title <input id="pt" value="Untitled" size="14"></label><label>Location Address <input id="adr" placeholder="123 Main St, LA" size="18"></label><label>Nearest Hospital <input id="hosp" placeholder="Cedars-Sinai" size="16"></label><label>Crew Call <input id="cc" value="07:00" size="6"></label></div>
-  <p class="mute">Cast unavailable dates, one per line as Name: YYYY-MM-DD, YYYY-MM-DD</p><textarea id="un" rows="3" cols="50"></textarea><div class="row"><button class="a" id="bs">Build schedule</button></div>
-  <div class="card" style="margin-top:14px"><h4>AD Prep Notes &rarr; Schedule</h4><div class="mute">Paste director, agency, or storyboard notes (e.g. "Move scene 4 to day 2", "Sarah is out 2026-12-10", "Add rain tower to scene 7", "Cut scene 9").</div>
-  <textarea id="adn" rows="3" style="width:100%;margin-top:6px" placeholder="Paste notes here..."></textarea>
-  <div class="row"><button class="a" id="adp">Preview Adjustments</button></div><div id="adrev"></div></div><div id="sr"></div>`;
-  $('#adp').onclick=async()=>{const r=await unwrap(fb.previewNotes($('#adn').value));
-   $('#adrev').innerHTML=`<div style="margin-top:8px">${r.warnings.map(w=>`<div class="warn" style="color:var(--warn)">&#9888; ${esc(w)}</div>`).join('')}
-   ${r.diff.length?r.diff.map(x=>`<div class="ok">&bull; ${esc(x)}</div>`).join(''):'<div class="mute">No schedule changes detected.</div>'}
-   ${r.diff.length?`<div class="row"><button class="a" id="adap">Approve &amp; Apply</button><button class="b" id="addis">Discard</button></div>`:''}</div>`;
-   if($('#adap'))$('#adap').onclick=async()=>{await unwrap(fb.applyNotes(r));$('#adrev').innerHTML='<div class="ok">Schedule updated.</div>';$('#bs').click()};
-   if($('#addis'))$('#addis').onclick=()=>{$('#adrev').innerHTML=''}};
+ if(tab==='sched'){const docs=await unwrap(fb.docs()).catch(()=>[]);const fchips=docs.slice(0,4).map(x=>`<span class="chip"><b>${esc(x.name.split('.').pop().toUpperCase())}</b> ${esc(x.name)}</span>`).join('');
+  v.innerHTML=`<div class="sched-hero"><h1>Drop in your files. Get a shoot plan.</h1><div class="mute">FilmBrain sorts the scenes, checks cast availability, and builds a first-pass schedule for you.</div></div>
+  <div id="sdrop" class="sched-drop"><div style="font-size:18px;margin-bottom:6px">&uarr;</div><b>Drop your production files here</b>
+  <div class="mute" style="margin:4px 0 12px">Script, cast list, location notes, or schedule brief. Add a few files or just start with your script.</div>
+  <div style="margin-bottom:14px">${fchips||'<span class="mute">No files added yet</span>'}</div>
+  <div class="row" style="justify-content:center"><button class="btn-pri" id="bs">Build my schedule</button><button class="b" id="sadd">+ Add files</button></div>
+  <div class="mute" style="font-size:11px;margin-top:10px">Your files stay with this project. You can review every suggestion before applying it.</div></div>
+  <div class="sched-steps">Files added &bull; <b>Schedule ready</b> &bull; Make small adjustments</div>
+  <div id="sr"></div>
+  <details style="max-width:860px;margin:14px auto 0"><summary class="mute" style="cursor:pointer">Schedule &amp; Call Sheet Settings (dates, lat/lon, hospital, cast unavailability)</summary>
+  <div class="row" style="margin-top:8px"><label>Start <input type="date" id="sd"></label><label>Max pages/day <input type="number" id="cp" value="8" min="1" style="width:60px"></label><label>Lat <input id="la" size="8"></label><label>Lon <input id="lo" size="8"></label></div>
+  <div class="row"><label>Project Title <input id="pt" value="Untitled" size="14"></label><label>Address <input id="adr" placeholder="123 Main St, LA" size="18"></label><label>Hospital <input id="hosp" placeholder="Cedars-Sinai" size="16"></label><label>Crew Call <input id="cc" value="07:00" size="6"></label></div>
+  <textarea id="un" rows="2" style="width:100%;margin-top:6px" placeholder="Cast unavailable: SARAH: 2026-12-10"></textarea></details>`;
+  $('#sadd').onclick=()=>{$('#drop').scrollIntoView({behavior:'smooth'})};
   $('#bs').onclick=async()=>{const un={};$('#un').value.split('\n').forEach(l=>{const[n,...r]=l.split(':');if(n&&r.length)un[n.trim().toUpperCase()]=r.join(':').split(',').map(x=>x.trim())});
    const r=await unwrap(fb.schedule({startDate:$('#sd').value||undefined,maxEighthsPerDay:+$('#cp').value*8,unavailable:un}));
-   $('#sr').innerHTML=(r.warnings.length?`<div class="card"><h4>Needs your attention</h4>${r.warnings.map(w=>`<div class="mute">${esc(w)}</div>`).join('')}</div>`:'')+r.days.map(d=>`<div class="card"><h4>Day ${d.number}: ${esc(d.date)} (${d.type}) ${d.timing?`&mdash; ~${d.timing.totalHours}h`:''}</h4><div class="mute">${esc(d.locations.join(' then '))} / scenes ${esc(d.scenes.join(', '))} / ${(d.eighths/8).toFixed(1)} pg${d.timing&&d.timing.companyMoves?` / ${d.timing.companyMoves} move(s)`:''}</div><div>${d.cast.map(c=>`<span class="chip">${esc(c)}</span>`).join('')}</div>
-   <div class="row"><button class="b" data-cs="${d.number}">Call sheet PDF (draft)</button><button class="b" data-em="${d.number}">Copy Call Sheet Email</button></div></div>`).join('');
-   $('#sr').querySelectorAll('[data-em]').forEach(b=>b.onclick=()=>{const d=r.days.find(x=>x.number==b.dataset.em),cc=$('#cc').value||'07:00',adr=$('#adr').value||'TBD',hosp=$('#hosp').value||'TBD',pt=$('#pt').value||'Untitled';
-    const [hh,mm]=cc.split(':').map(Number),bf=`${String(Math.max(0,hh-1)).padStart(2,'0')}:${String(mm||0).padStart(2,'0')}`;
-    const txt=`PLEASE REPLY TO CONFIRM RECEIPT\n\n${pt} | Shoot Day ${d.number} (${d.date} - ${d.type})\nGeneral Crew Call: ${cc}\nBreakfast RTS: ${bf}\nLocation: ${adr}\nNearest Hospital: ${hosp}\nScenes: ${d.scenes.join(', ')}\nCast: ${d.cast.join(', ')||'TBD'}`;
-    navigator.clipboard.writeText(txt);alert('Call Sheet email copied to clipboard!')});
-   $('#sr').querySelectorAll('[data-cs]').forEach(b=>b.onclick=async()=>{const la=parseFloat($('#la').value),lo=parseFloat($('#lo').value);
-    const p=await unwrap(fb.callsheet(+b.dataset.cs,{title:$('#pt').value||'Untitled',address:$('#adr').value||undefined,hospital:$('#hosp').value||undefined,crewCall:$('#cc').value||'07:00',lat:isNaN(la)?null:la,lon:isNaN(lo)?null:lo}));alert('Saved: '+p)})}}
+   const totSc=r.days.reduce((a,d)=>a+d.scenes.length,0),dr=r.days.length?`${r.days[0].date} – ${r.days[r.days.length-1].date}`:'TBD';
+   $('#sr').innerHTML=`<div class="sched-card"><div class="sched-head"><div><b style="font-size:16px">Your first-pass schedule</b> <span class="pill-ok">&check; Ready to review</span><div class="mute" style="font-size:12px">Built from ${docs.length||1} file(s) &middot; ${r.days.length} shoot days &middot; Review and tweak anytime</div></div>
+   <div class="row" style="margin:0"><button class="b" id="sreb">&#8635; Rebuild</button><button class="b" id="sexp" style="background:#eef2ff;color:#2f54eb;border-color:#c7d2fe">Export schedule &darr;</button></div></div>
+   <div class="sched-stats"><div><b>${esc(dr)}</b><div class="mute" style="font-size:12px">Shoot dates</div></div><div><b>${totSc} scenes</b><div class="mute" style="font-size:12px">Grouped by location</div></div><div><b>${Math.round((+$('#cp').value||8))} pages / day</b><div class="mute" style="font-size:12px">Estimated pace</div></div><div><b>${r.warnings.length} items</b><div class="mute" style="font-size:12px">Worth a quick look</div></div></div>
+   ${r.days.map(d=>`<div class="sched-day"><div><b>${esc(d.date)}</b><div class="mute" style="font-size:12px">Day ${d.number} &middot; ${d.type==='NIGHT'?'6:00 PM':'7:00 AM'} call${d.timing?` &middot; ~${d.timing.totalHours}h`:''}</div></div>
+   <div class="row" style="margin:0"><span class="pill-loc">${esc(d.locations.join(', '))} &middot; ${d.scenes.length} scenes</span><span class="pill-sc">Scenes ${esc(d.scenes.join(', '))}</span>${d.type==='NIGHT'?'<span class="pill-sc">Night shoot</span>':''}${r.warnings.find(w=>w.includes('Day '+d.number))?'<span class="pill-warn">&#9888; Check</span>':''}</div>
+   <div><button class="b" data-cs="${d.number}">Call sheet PDF</button> <button class="b" data-em="${d.number}">Copy email</button></div></div>`).join('')}
+   <div class="sched-foot"><div class="mute" style="font-size:12px">${r.warnings.length?`<b>Quick checks:</b> ${esc(r.warnings.join(' · '))}`:'All days look clean.'}</div>
+   <div class="row" style="margin:0"><input id="adn" size="26" placeholder="Try: Move scene 7 to day 2..."><button class="b" id="adp" style="background:#eef2ff;color:#2f54eb;border-color:#c7d2fe">Suggest change</button></div></div><div id="adrev" style="padding:0 20px 14px"></div></div>`;
+   $('#sreb').onclick=()=>$('#bs').click();
+   $('#sexp').onclick=async()=>alert('Saved: '+await unwrap(fb.exportCsv('schedule')));
+   $('#adp').onclick=async()=>{const p=await unwrap(fb.previewNotes($('#adn').value));$('#adrev').innerHTML=`${p.warnings.map(w=>`<div style="color:var(--warn)">&#9888; ${esc(w)}</div>`).join('')}${p.diff.map(x=>`<div class="ok">&bull; ${esc(x)}</div>`).join('')}${p.diff.length?`<div class="row"><button class="btn-pri" id="adap">Approve &amp; Apply</button></div>`:''}`;if($('#adap'))$('#adap').onclick=async()=>{await unwrap(fb.applyNotes(p));$('#bs').click()}};
+   $('#sr').querySelectorAll('[data-cs]').forEach(b=>b.onclick=async()=>{const la=parseFloat($('#la').value),lo=parseFloat($('#lo').value);const p=await unwrap(fb.callsheet(+b.dataset.cs,{title:$('#pt').value||'Untitled',address:$('#adr').value||undefined,hospital:$('#hosp').value||undefined,crewCall:$('#cc').value||'07:00',lat:isNaN(la)?null:la,lon:isNaN(lo)?null:lo}));alert('Saved: '+p)});
+   $('#sr').querySelectorAll('[data-em]').forEach(b=>b.onclick=()=>{const d=r.days.find(x=>x.number==b.dataset.em),cc=$('#cc').value||'07:00',adr=$('#adr').value||'TBD',hosp=$('#hosp').value||'TBD',pt=$('#pt').value||'Untitled';const[hh,mm]=cc.split(':').map(Number),bf=`${String(Math.max(0,hh-1)).padStart(2,'0')}:${String(mm||0).padStart(2,'0')}`;navigator.clipboard.writeText(`PLEASE REPLY TO CONFIRM RECEIPT\n\n${pt} | Shoot Day ${d.number} (${d.date} - ${d.type})\nGeneral Crew Call: ${cc}\nBreakfast RTS: ${bf}\nLocation: ${adr}\nNearest Hospital: ${hosp}\nScenes: ${d.scenes.join(', ')}\nCast: ${d.cast.join(', ')||'TBD'}`);alert('Call Sheet email copied!')})}}
  if(tab==='rep'){v.innerHTML=`<div class="row"><button class="a" data-r="b">Budget estimate</button><button class="b" data-r="c">Compliance checklist</button><button class="b" data-r="s">Shot list</button><button class="b" data-r="r">Rate card</button><button class="b" data-r="v">Revision diff</button><button class="b" id="exsc">Export Schedule CSV</button><button class="b" id="exbg">Export Budget CSV</button></div>
   <div class="row"><label>What if we cut scenes <input id="cut" placeholder="3, 7"></label><label>Crew scale <input id="csz" type="number" value="1" min="0.5" step="0.5" style="width:65px"></label></div><div id="rr"></div>`;
   const row=(a)=>`<tr>${a.map(x=>`<td>${esc(x)}</td>`).join('')}</tr>`,money=n=>'$'+Math.round(n).toLocaleString();
