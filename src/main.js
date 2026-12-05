@@ -50,6 +50,23 @@ ipcMain.handle('element', wrap((id, status) => status === 'deleted' ? db.prepare
 ipcMain.handle('addElement', wrap((sceneId, category, name) => db.prepare("INSERT INTO elements(scene_id,category,name,note,status) VALUES(?,?,?,'Added by AD','approved')").run(sceneId, category || 'props', name).lastInsertRowid));
 ipcMain.handle('getDict', wrap(() => setting('dict', { always: [], never: [] })));
 ipcMain.handle('setDict', wrap(dict => db.prepare("INSERT OR REPLACE INTO settings VALUES('dict',?)").run(JSON.stringify(dict)) && true));
+ipcMain.handle('history', wrap(() => db.prepare('SELECT * FROM history ORDER BY id DESC LIMIT 20').all()));
+ipcMain.handle('exportCsv', wrap(type => {
+  if (type === 'schedule') {
+    const days = loadDays();
+    const lines = ['Day,Date,Type,Locations,Scenes,Eighths,EstHours,CompanyMoves,Cast'];
+    for (const d of days) lines.push([d.number, d.date, d.type, `"${d.locations.join(' -> ')}"`, `"${d.scenes.join(' ')}"`, d.eighths, d.timing?.totalHours || '', d.timing?.companyMoves || 0, `"${(d.cast || []).join(', ')}"`].join(','));
+    const out = path.join(app.getPath('documents'), 'FilmBrain_Schedule.csv');
+    fs.writeFileSync(out, lines.join('\n'));
+    return out;
+  }
+  const d = loadDays(), e = elsByScene(), est = estimate(d, e, proj());
+  const lines = ['Department,Item,Qty,Rate,Total'];
+  for (const l of est.lines) lines.push([`"${l.dept}"`, `"${l.item}"`, l.qty, l.rate, l.total].join(','));
+  const out = path.join(app.getPath('documents'), 'FilmBrain_Budget.csv');
+  fs.writeFileSync(out, lines.join('\n'));
+  return out;
+}));
 ipcMain.handle('stage', wrap(() => {
   const have = new Set(db.prepare("SELECT kind FROM documents WHERE status='approved'").all().map(r => r.kind));
   const rows = STAGES.map(s => ({ stage: s, required: REQUIRED[s].map(k => ({ kind: k, have: have.has(k) })) }));

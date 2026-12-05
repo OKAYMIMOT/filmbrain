@@ -63,12 +63,18 @@ async function render(){
   $('#bs').onclick=async()=>{const un={};$('#un').value.split('\n').forEach(l=>{const[n,...r]=l.split(':');if(n&&r.length)un[n.trim().toUpperCase()]=r.join(':').split(',').map(x=>x.trim())});
    const r=await unwrap(fb.schedule({startDate:$('#sd').value||undefined,maxEighthsPerDay:+$('#cp').value*8,unavailable:un}));
    $('#sr').innerHTML=(r.warnings.length?`<div class="card"><h4>Needs your attention</h4>${r.warnings.map(w=>`<div class="mute">${esc(w)}</div>`).join('')}</div>`:'')+r.days.map(d=>`<div class="card"><h4>Day ${d.number}: ${esc(d.date)} (${d.type}) ${d.timing?`&mdash; ~${d.timing.totalHours}h`:''}</h4><div class="mute">${esc(d.locations.join(' then '))} / scenes ${esc(d.scenes.join(', '))} / ${(d.eighths/8).toFixed(1)} pg${d.timing&&d.timing.companyMoves?` / ${d.timing.companyMoves} move(s)`:''}</div><div>${d.cast.map(c=>`<span class="chip">${esc(c)}</span>`).join('')}</div>
-   <div class="row"><button class="b" data-cs="${d.number}">Call sheet PDF (draft)</button></div></div>`).join('');
+   <div class="row"><button class="b" data-cs="${d.number}">Call sheet PDF (draft)</button><button class="b" data-em="${d.number}">Copy Call Sheet Email</button></div></div>`).join('');
+   $('#sr').querySelectorAll('[data-em]').forEach(b=>b.onclick=()=>{const d=r.days.find(x=>x.number==b.dataset.em),cc=$('#cc').value||'07:00',adr=$('#adr').value||'TBD',hosp=$('#hosp').value||'TBD',pt=$('#pt').value||'Untitled';
+    const [hh,mm]=cc.split(':').map(Number),bf=`${String(Math.max(0,hh-1)).padStart(2,'0')}:${String(mm||0).padStart(2,'0')}`;
+    const txt=`PLEASE REPLY TO CONFIRM RECEIPT\n\n${pt} | Shoot Day ${d.number} (${d.date} - ${d.type})\nGeneral Crew Call: ${cc}\nBreakfast RTS: ${bf}\nLocation: ${adr}\nNearest Hospital: ${hosp}\nScenes: ${d.scenes.join(', ')}\nCast: ${d.cast.join(', ')||'TBD'}`;
+    navigator.clipboard.writeText(txt);alert('Call Sheet email copied to clipboard!')});
    $('#sr').querySelectorAll('[data-cs]').forEach(b=>b.onclick=async()=>{const la=parseFloat($('#la').value),lo=parseFloat($('#lo').value);
     const p=await unwrap(fb.callsheet(+b.dataset.cs,{title:$('#pt').value||'Untitled',address:$('#adr').value||undefined,hospital:$('#hosp').value||undefined,crewCall:$('#cc').value||'07:00',lat:isNaN(la)?null:la,lon:isNaN(lo)?null:lo}));alert('Saved: '+p)})}}
- if(tab==='rep'){v.innerHTML=`<div class="row"><button class="a" data-r="b">Budget estimate</button><button class="b" data-r="c">Compliance checklist</button><button class="b" data-r="s">Shot list</button><button class="b" data-r="r">Rate card</button><button class="b" data-r="v">Revision diff</button></div>
+ if(tab==='rep'){v.innerHTML=`<div class="row"><button class="a" data-r="b">Budget estimate</button><button class="b" data-r="c">Compliance checklist</button><button class="b" data-r="s">Shot list</button><button class="b" data-r="r">Rate card</button><button class="b" data-r="v">Revision diff</button><button class="b" id="exsc">Export Schedule CSV</button><button class="b" id="exbg">Export Budget CSV</button></div>
   <div class="row"><label>What if we cut scenes <input id="cut" placeholder="3, 7"></label><label>Crew scale <input id="csz" type="number" value="1" min="0.5" step="0.5" style="width:65px"></label></div><div id="rr"></div>`;
   const row=(a)=>`<tr>${a.map(x=>`<td>${esc(x)}</td>`).join('')}</tr>`,money=n=>'$'+Math.round(n).toLocaleString();
+  $('#exsc').onclick=async()=>alert('Saved: '+await unwrap(fb.exportCsv('schedule')));
+  $('#exbg').onclick=async()=>alert('Saved: '+await unwrap(fb.exportCsv('budget')));
   v.querySelectorAll('[data-r]').forEach(b=>b.onclick=async()=>{const k=b.dataset.r,o=$('#rr');
    if(k==='b'){const cut=$('#cut').value.split(',').map(x=>x.trim()).filter(Boolean),r=await unwrap(fb.budget(cut,+$('#csz').value||1));
     o.innerHTML=`<div class="card"><h4>Estimated total ${money(r.est.total)} (${r.est.shootDays} days)</h4><div class="mute">Uses placeholder rates until you supply your rate card. Includes ${Math.round(r.est.contingency/r.est.subtotal*100)}% contingency.</div>${r.cut?`<p>Cutting those scenes saves ${money(r.cut.saves)} and ${r.cut.daysSaved} day(s).</p>`:''}</div><table>${r.est.lines.map(l=>row([l.dept,l.item,l.qty,money(l.rate),money(l.total)])).join('')}</table>`}
@@ -83,9 +89,10 @@ async function render(){
     <div><b>Removed:</b> ${esc(r.removed.join(', ')||'None')}</div>
     <div><b>Changed:</b> ${esc(r.changed.join(', ')||'None')}</div>
     <div><b>Affected Shoot Days:</b> ${esc((r.affectedDays||[]).join(', ')||'None')}</div></div>`}})}
- if(tab==='stage'){const[s,rk]=await Promise.all([unwrap(fb.stage()),unwrap(fb.risks())]);v.innerHTML=`<p>Current stage: <b>${esc(s.current)}</b></p>
+ if(tab==='stage'){const[s,rk,hs]=await Promise.all([unwrap(fb.stage()),unwrap(fb.risks()),unwrap(fb.history())]);v.innerHTML=`<p>Current stage: <b>${esc(s.current)}</b></p>
   <div class="card"><h4>Prep Radar (${rk.length} item${rk.length===1?'':'s'})</h4>${rk.length?rk.map(r=>`<div style="margin:4px 0;color:${r.level==='high'?'var(--warn)':'inherit'}"><b>[${esc(r.area)}]</b> ${esc(r.message)}</div>`).join(''):'<div class="ok">All clear — no prep risks detected.</div>'}</div>`
-  +s.rows.map(r=>`<div class="card"><h4>${esc(r.stage)}</h4>${r.required.map(x=>`<div class="${x.have?'ok':'no'}">${x.have?'Have':'Missing'}: ${esc(x.kind)}</div>`).join('')||'<span class="mute">No requirements yet</span>'}</div>`).join('')}
+  +s.rows.map(r=>`<div class="card"><h4>${esc(r.stage)}</h4>${r.required.map(x=>`<div class="${x.have?'ok':'no'}">${x.have?'Have':'Missing'}: ${esc(x.kind)}</div>`).join('')||'<span class="mute">No requirements yet</span>'}</div>`).join('')
+  +`<div class="card"><h4>Recent Activity</h4>${hs.length?hs.slice(0,8).map(h=>`<div class="mute">${esc(h.at)} &mdash; <b>${esc(h.action)}</b>: ${esc(h.detail)}</div>`).join(''):'<div class="mute">No history yet.</div>'}</div>`}
  if(tab==='set'){const dict=await unwrap(fb.getDict());v.innerHTML=`<h4>Anthropic API key (optional)</h4><div class="row"><input id="k" type="password" size="50" placeholder="sk-ant-..."><button class="a" id="sv">Save</button></div><p class="mute">Encrypted locally with Electron safeStorage. You can also set ANTHROPIC_API_KEY.</p>
   <h4 style="margin-top:18px">Personal Dictionary (Free Rules)</h4><div class="mute">Comma-separated words for scene breakdown.</div>
   <div class="row"><label>Always tag <input id="dal" size="40" value="${esc((dict.always||[]).join(', '))}"></label></div>
