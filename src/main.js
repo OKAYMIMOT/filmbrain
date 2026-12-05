@@ -48,10 +48,11 @@ ipcMain.handle('googleDisconnect', wrap(async () => {
   if (auth?.refresh_token) await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(auth.refresh_token)}`, {method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'}}).catch(()=>{});
   db.prepare("DELETE FROM settings WHERE key='google_auth'").run(); db.prepare("DELETE FROM settings WHERE key='google_sheet_id'").run(); return true;
 }));
-ipcMain.handle('googleWriteSchedule', wrap(async days => {
+ipcMain.handle('googleWriteSchedule', wrap(async ({days,info}={}) => {
+  if(!Array.isArray(days))throw new Error('Build a schedule before saving it to Google Sheets.');
   const auth = readGoogleAuth(); if (!auth) throw new Error('Connect Google Sheets first.');
   const currentId = db.prepare("SELECT value FROM settings WHERE key='google_sheet_id'").get()?.value;
-  const result = await google.writeSchedule(auth, googleClientId(), currentId, days);
+  const result = await google.writeSchedule(auth, googleClientId(), currentId, days, info||{});
   saveGoogleAuth(result.auth);
   db.prepare("INSERT OR REPLACE INTO settings VALUES('google_sheet_id',?)").run(result.spreadsheetId);
   await shell.openExternal(result.url); return { url:result.url };
@@ -103,7 +104,7 @@ ipcMain.handle('exportCsv', wrap(type => {
         if(['Production Call','Breakfast RTS','General Crew Call','Lunch','Camera Wrap','Crew Out'].includes(e.kind)) lines.push(csv([e.kind,'','',e.start===e.end?e.start:`${e.start}–${e.end}`,'']));
         else if(e.kind==='Company Move') lines.push(csv(['',`COMPANY MOVE · ${e.location}`,'',`${e.start}–${e.end}`,'Move to next setup']));
         else if(e.kind==='SET'||e.kind==='SHOOT') {
-          lines.push(csv(['',`${e.location} · Scenes ${(e.sceneNumbers||[]).join(', ')}`,'',`${e.start}–${e.end} · ${e.kind}`,e.type||'']));
+          lines.push(csv(['',`${e.location} · Scenes ${(e.sceneNumbers||[]).join(', ')}`,'',`${e.start}–${e.end}`,e.kind]));
           if(e.kind==='SHOOT') for(const s of e.scenes||[]) lines.push(csv([(s.frames||[]).map(f=>`${f.id}${f.frame?` ${f.frame}`:''}`).join('\n')||s.number,`${s.number} · ${s.heading||''}`,(s.characters||[]).join('\n'),'',[...(s.requirements||[]),...(s.frames||[]).flatMap(f=>f.requirements||[])].join('\n')]));
         }
       }
@@ -119,6 +120,13 @@ ipcMain.handle('exportCsv', wrap(type => {
   const out = path.join(app.getPath('documents'), 'FilmBrain_Budget.csv');
   fs.writeFileSync(out, lines.join('\n'));
   return out;
+}));
+ipcMain.handle('exportScheduleXlsx', wrap(async info => {
+  const days=loadDays();
+  if(!days.length)throw new Error('Build a schedule before exporting the styled Excel workbook.');
+  const {buildScheduleWorkbook}=require('./schedule_xlsx');
+  const out=path.join(app.getPath('documents'),'FilmBrain_Shooting_Schedule.xlsx');
+  const buffer=await buildScheduleWorkbook(days,info||{});fs.writeFileSync(out,buffer);return out;
 }));
 ipcMain.handle('stage', wrap(() => {
   const have = new Set(db.prepare("SELECT kind FROM documents WHERE status='approved'").all().map(r => r.kind));
@@ -142,7 +150,7 @@ ipcMain.handle('callsheet', wrap(async (num, info) => { db_ready(); const row = 
   const day = JSON.parse(row.json), sun = (info.lat != null && info.lon != null) ? sunTimes(new Date(day.date + 'T00:00:00Z'), info.lat, info.lon) : null;
   const weather = await fetchWeather(day.date, info.lat, info.lon);
   const html = callSheetHTML(day, loadScenes(), { ...info, weather, totalDays:loadDays().length }, sun), w = new BrowserWindow({ show: false });
-  await w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)); const pdf = await w.webContents.printToPDF({ pageSize: 'Letter' }); w.destroy();
+  await w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)); const pdf = await w.webContents.printToPDF({ pageSize: 'Letter',landscape:true,printBackground:true,margins:{top:0.27,bottom:0.27,left:0.27,right:0.27} }); w.destroy();
   const out = path.join(app.getPath('documents'), `CallSheet_Day${num}_${day.date}.pdf`); fs.writeFileSync(out, pdf); return out; }));
 
 // ---- Phases 4-7 (no-plugin parts): budget, compliance, revisions, shot lists ----

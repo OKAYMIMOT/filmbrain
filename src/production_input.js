@@ -36,8 +36,8 @@ function parseStoryboard(text, name='') {
     const after=locIx<0?[]:p.slice(locIx+1), bgIx=after.findIndex(x=>/^BG\s*x?\d+/i.test(x));
     const castLines=after.slice(0,bgIx<0?after.length:bgIx).filter(x=>!/^\d+$/.test(x));
     const frameNotes=after.slice(bgIx<0?castLines.length:bgIx+1).filter(x=>!/^\d+$/.test(x));
-    const req=bgIx>=0?[after[bgIx]]:[];
-    const characters=castLines.map(x=>x.replace(/\s+(?:WIDE|CLOSE|CU|ECU|OTS|LOW|MED|LONG|CAMERA|DRONE|RONIN)\b.*$/i,'').trim()).filter(x=>x&&x.length<65 && !/^(?:wide|close|cu|ecu|ots|low|med|long|camera|drone|ronin|tbd|lorem|INT\b|EXT\b)\b/i.test(x));
+    const req=[...(bgIx>=0?[after[bgIx]]:[]),...p.concat(after).filter(x=>/\b(?:wardrobe|costume|outfit|wardrobe change)\b/i.test(x))];
+    const characters=castLines.map(x=>x.replace(/\s+(?:WIDE|CLOSE|CU|ECU|OTS|LOW|MED|LONG|CAMERA|DRONE|RONIN)\b.*$/i,'').trim()).filter(x=>x&&x.length<65 && !/^(?:wide|close|cu|ecu|ots|low|med|long|camera|drone|ronin|tbd|lorem|INT\b|EXT\b)\b/i.test(x) && !/\b(?:wardrobe|costume|outfit|wardrobe change)\b/i.test(x));
     const key=String(sceneNo), shot={id:r.shot,description,frame:frameNotes.join(' ').trim(),requirements:req};
     if(!byScene.has(key))byScene.set(key,{number:key,heading:description||`Scene ${key}`,int_ext:intExt,location,tod,characters:[],eighths:0,body:'',day_hint:r.day||null,frames:[],requirements:[],source_order:rows.indexOf(r)});
     const s=byScene.get(key);s.frames.push(shot);s.characters=[...new Set([...s.characters,...characters])];s.requirements=[...new Set([...s.requirements,...req])];

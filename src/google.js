@@ -53,28 +53,51 @@ async function sheetsRequest(auth, clientId, url, options={}) {
   const data = r.status === 204 ? null : await r.json(); if (!r.ok) throw new Error(data?.error?.message || 'Google Sheets request failed.'); return { data, auth };
 }
 
-async function writeSchedule(auth, clientId, sheetId, days) {
+async function writeSchedule(auth, clientId, sheetId, days, info={}) {
   if (!sheetId) {
     const created = await sheetsRequest(auth, clientId, 'https://sheets.googleapis.com/v4/spreadsheets', {method:'POST',body:JSON.stringify({properties:{title:'FilmBrain Shoot Schedule'},sheets:[{properties:{title:'Shoot Schedule'}}]})});
     sheetId = created.data.spreadsheetId; auth = created.auth;
   }
-  const values = [];
+  const values = [], kinds=[];
+  const push=(row,kind)=>{values.push(row);kinds.push(kind)};
   for (const d of days) {
-    values.push([`DAY ${d.storyboardDay||d.number}`, d.date, `${d.type||'DAY'} SHOOT`, (d.locations||[]).join(' · '), '']);
-    values.push(['FRAMES','SCENE DESCRIPTION','CAST','TIMES','SCENE REQUIREMENTS']);
+    push([`DAY ${d.number}`,d.date,`${d.type||'DAY'} SHOOT`,(d.locations||[]).join(' · '),infoTitle(info)],'day');
+    push(['FRAMES','SCENE DESCRIPTION','CAST','TIMES','SCENE REQUIREMENTS'],'header');
     for (const e of d.events||[]) {
-      if (['Production Call','Breakfast RTS','General Crew Call','Lunch','Camera Wrap','Crew Out'].includes(e.kind)) values.push([e.kind,'','',e.start===e.end?e.start:`${e.start}–${e.end}`,'']);
-      else if (e.kind==='Company Move') values.push(['',`COMPANY MOVE · ${e.location}`,'',`${e.start}–${e.end}`,'Move to next setup']);
+      if (['Production Call','Breakfast RTS','General Crew Call','Lunch','Camera Wrap','Crew Out'].includes(e.kind)) push(['','','',e.start===e.end?e.start:`${e.start}–${e.end}`,e.kind],'milestone');
+      else if (e.kind==='Company Move') push(['',`COMPANY MOVE · ${e.location}`,'',`${e.start}–${e.end}`,'Move to next setup'],'move');
       else if (e.kind==='SET'||e.kind==='SHOOT') {
-        values.push(['',`${e.location} · Scenes ${(e.sceneNumbers||[]).join(', ')}`,'',`${e.start}–${e.end} · ${e.kind}`,e.type||'']);
-        if(e.kind==='SHOOT') for(const s of e.scenes||[]) values.push([(s.frames||[]).map(f=>`${f.id}${f.frame?` ${f.frame}`:''}`).join('\n')||s.number,`${s.number} · ${s.heading||''}`,(s.characters||[]).join('\n'),'',[...(s.requirements||[]),...(s.frames||[]).flatMap(f=>f.requirements||[])].join('\n')]);
+        push(['',`${e.location} · Scenes ${(e.sceneNumbers||[]).join(', ')}`,'',`${e.start}–${e.end}`,e.kind],e.kind==='SET'?'set':'shoot');
+        if(e.kind==='SHOOT') for(const s of e.scenes||[]){
+          const req=[...(s.requirements||[]),...(s.frames||[]).flatMap(f=>f.requirements||[])];
+          push([(s.frames||[]).map(f=>`${f.id}${f.frame?` ${f.frame}`:''}`).join('\n')||s.number,`${s.number} · ${s.heading||''}`,(s.characters||[]).join('\n'),'',req.filter(x=>!/wardrobe|costume|outfit|look/i.test(x)).join('\n')],'scene');
+          const wardrobe=req.filter(x=>/wardrobe|costume|outfit|look/i.test(x));if(wardrobe.length)push(['',wardrobe.join('\n'),'','',''],'wardrobe');
+        }
       }
     }
-    values.push(['','','','','']);
+    push(['','','','',''],'spacer');
   }
   const range = encodeURIComponent("'Shoot Schedule'!A1:E");
   const saved = await sheetsRequest(auth, clientId, `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${range}?valueInputOption=USER_ENTERED`, {method:'PUT',body:JSON.stringify({values})});
-  return { spreadsheetId:sheetId, url:`https://docs.google.com/spreadsheets/d/${sheetId}/edit`, auth:saved.auth };
+  const requests=[
+    {repeatCell:{range:{sheetId:0,startRowIndex:0,endRowIndex:values.length,startColumnIndex:0,endColumnIndex:5},cell:{userEnteredFormat:{textFormat:{fontFamily:'Times New Roman',fontSize:10,foregroundColor:{red:0,green:0,blue:0}},verticalAlignment:'TOP',wrapStrategy:'WRAP',borders:{top:{style:'SOLID',color:{red:0,green:0,blue:0}},bottom:{style:'SOLID',color:{red:0,green:0,blue:0}},left:{style:'SOLID',color:{red:0,green:0,blue:0}},right:{style:'SOLID',color:{red:0,green:0,blue:0}}}}},fields:'userEnteredFormat'}},
+    ...[280,420,185,120,370].map((pixelSize,index)=>({updateDimensionProperties:{range:{sheetId:0,dimension:'COLUMNS',startIndex:index,endIndex:index+1},properties:{pixelSize},fields:'pixelSize'}}))
+  ];
+  for(let i=0;i<kinds.length;i++){
+    const kind=kinds[i],format={};
+    if(kind==='day')format.textFormat={fontFamily:'Times New Roman',fontSize:10,bold:true};
+    if(kind==='header')Object.assign(format,{textFormat:{fontFamily:'Times New Roman',fontSize:9,bold:true},horizontalAlignment:'CENTER',verticalAlignment:'MIDDLE'});
+    if(['set','shoot','move'].includes(kind))Object.assign(format,{backgroundColor:{red:0.816,green:0.816,blue:0.816},textFormat:{fontFamily:'Times New Roman',fontSize:9,bold:true,foregroundColor:kind==='shoot'?{red:1,green:0,blue:0}:{red:0,green:0,blue:0}},horizontalAlignment:'CENTER',verticalAlignment:'MIDDLE'});
+    if(kind==='wardrobe')Object.assign(format,{backgroundColor:{red:0.576,green:0.769,blue:0.49},textFormat:{fontFamily:'Times New Roman',fontSize:9,bold:true},horizontalAlignment:'CENTER'});
+    if(kind==='milestone')format.textFormat={fontFamily:'Times New Roman',fontSize:9,bold:true};
+    if(kind==='spacer')format.backgroundColor={red:1,green:1,blue:1};
+    if(Object.keys(format).length)requests.push({repeatCell:{range:{sheetId:0,startRowIndex:i,endRowIndex:i+1,startColumnIndex:0,endColumnIndex:5},cell:{userEnteredFormat:format},fields:'userEnteredFormat'}});
+    if(['day','header','set','shoot','scene','milestone','move'].includes(kind))requests.push({updateDimensionProperties:{range:{sheetId:0,dimension:'ROWS',startIndex:i,endIndex:i+1},properties:{pixelSize:kind==='day'?38:kind==='header'?26:kind==='set'||kind==='shoot'?28:kind==='scene'?96:kind==='milestone'?28:kind==='move'?28:26},fields:'pixelSize'}});
+  }
+  const styled=await sheetsRequest(saved.auth,clientId,`https://sheets.googleapis.com/v4/spreadsheets/${sheetId}:batchUpdate`,{method:'POST',body:JSON.stringify({requests})});
+  return { spreadsheetId:sheetId, url:`https://docs.google.com/spreadsheets/d/${sheetId}/edit`, auth:styled.auth };
 }
+
+function infoTitle(info={}){return [info.title,info.address,info.hospital?`Nearest Hospital: ${info.hospital}`:''].filter(Boolean).join('\n')||'FILMBRAIN';}
 
 module.exports = { SCOPES, authUrl, listenForCode, tokenRequest, connect, accessToken, sheetsRequest, writeSchedule };
