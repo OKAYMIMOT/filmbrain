@@ -1,11 +1,10 @@
 <!doctype html><meta charset="utf-8"><title>FilmBrain</title>
 <style>
-:root{--bg:#f6f5f2;--ink:#1c1d21;--mute:#6b6e76;--line:#d9d7d0;--acc:#1f4fd8;--ok:#1d7a46;--warn:#b4570a;color-scheme:light}
-@media(prefers-color-scheme:dark){:root{--bg:#16171a;--ink:#ecebe7;--mute:#9a9ca3;--line:#303238;--acc:#7da2ff;--ok:#5fcf91;--warn:#f0a35c;color-scheme:dark}}
-*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--ink);display:grid;grid-template-columns:220px 1fr;height:100vh}
-nav{border-right:1px solid var(--line);padding:16px}nav b{display:block;margin-bottom:16px;font-size:16px}
-nav button{display:block;width:100%;text-align:left;background:none;border:0;color:inherit;padding:8px;border-radius:4px;cursor:pointer;font:inherit}
-nav button.on{background:var(--ink);color:var(--bg)}main{overflow:auto;padding:20px 28px}
+:root{--bg:#f8fafc;--card:#ffffff;--ink:#0f172a;--mute:#64748b;--line:#e2e8f0;--acc:#2f54eb;--ok:#137333;--warn:#b45309;color-scheme:light}
+*{box-sizing:border-box}body{margin:0;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);min-height:100vh}
+nav{display:none}main{padding:0 24px 48px}
+.topbar{display:flex;justify-content:space-between;align-items:center;max-width:1160px;margin:0 auto;padding:18px 0 28px}
+.brand{font-size:17px;font-weight:700;letter-spacing:-.02em}.brand span{color:var(--acc)}
 #drop{border:2px dashed var(--line);padding:28px;text-align:center;color:var(--mute);border-radius:6px;margin-bottom:18px}
 #drop.over{border-color:var(--acc);color:var(--acc)}
 .card{border:1px solid var(--line);padding:12px 14px;margin-bottom:10px;border-radius:6px}.card h4{margin:0 0 4px}
@@ -14,26 +13,29 @@ button.b{background:none;border:1px solid var(--line);color:inherit;padding:4px 
 button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .chip{display:inline-block;border:1px solid var(--line);border-radius:3px;padding:1px 7px;margin:2px 4px 2px 0;font-size:12px}.chip.proposed{border-style:dashed;color:var(--warn)}.chip.approved{color:var(--ok)}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}.ok{color:var(--ok)}.no{color:var(--mute)}
-.sched-hero{text-align:center;max-width:760px;margin:8px auto 18px}.sched-hero h1{font-size:28px;margin:0 0 6px;letter-spacing:-.02em}
-.sched-drop{border:2px dashed #cbd5e1;border-radius:14px;padding:26px 20px;text-align:center;background:var(--bg);max-width:760px;margin:0 auto 14px}
-.sched-drop.over{border-color:#2f54eb;background:rgba(47,84,235,.04)}
-.sched-steps{text-align:center;font-size:12px;color:var(--mute);margin:10px 0 18px}.sched-steps b{color:#2f54eb}
-.sched-card{border:1px solid var(--line);border-radius:14px;max-width:860px;margin:0 auto;overflow:hidden}
-.sched-head{display:flex;justify-content:space-between;align-items:center;padding:16px 20px;border-bottom:1px solid var(--line);gap:12px;flex-wrap:wrap}
-.sched-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;padding:14px 20px;border-bottom:1px solid var(--line)}
-.sched-day{display:flex;justify-content:space-between;align-items:center;padding:14px 20px;border-bottom:1px solid var(--line);gap:12px;flex-wrap:wrap}
-.sched-foot{display:flex;justify-content:space-between;align-items:center;padding:14px 20px;gap:12px;flex-wrap:wrap}
-.pill-ok{background:#e6f4ea;color:#137333;padding:3px 10px;border-radius:99px;font-size:12px;font-weight:600}
-.pill-loc{background:#e8f0fe;color:#1967d2;padding:4px 10px;border-radius:6px;font-size:12px;font-weight:500}
-.pill-sc{background:rgba(128,128,128,.1);padding:4px 10px;border-radius:6px;font-size:12px}
-.pill-warn{background:#fef3c7;color:#b45309;padding:4px 10px;border-radius:6px;font-size:12px;font-weight:500}
-.btn-pri{background:#2f54eb;color:#fff;border:0;padding:8px 18px;border-radius:8px;cursor:pointer;font:inherit;font-weight:600}
+.sched-hero{text-align:center;max-width:720px;margin:0 auto 24px}.sched-hero h1{font-size:34px;font-weight:700;margin:0 0 8px;letter-spacing:-.03em;color:var(--ink)}
+.sched-drop{border:1.5px dashed #cbd5e1;border-radius:16px;padding:30px 24px;text-align:center;background:var(--card);max-width:760px;margin:0 auto 16px;box-shadow:0 4px 20px rgba(15,23,42,.03)}
+.sched-drop.over{border-color:var(--acc);background:#f5f7ff}
+.up-icon{width:38px;height:38px;border-radius:10px;background:#eef2ff;color:var(--acc);display:inline-flex;align-items:center;justify-content:center;font-size:18px;font-weight:700;margin-bottom:10px}
+.sched-steps{text-align:center;font-size:12px;color:var(--mute);margin:14px 0 22px}.sched-steps b{color:var(--acc);font-weight:600}
+.sched-card{background:var(--card);border:1px solid var(--line);border-radius:16px;max-width:860px;margin:0 auto;overflow:hidden;box-shadow:0 4px 24px rgba(15,23,42,.04)}
+.sched-head{display:flex;justify-content:space-between;align-items:center;padding:18px 22px;border-bottom:1px solid var(--line);gap:12px;flex-wrap:wrap}
+.sched-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;padding:16px 22px;border-bottom:1px solid var(--line)}
+.sched-day{display:flex;justify-content:space-between;align-items:center;padding:15px 22px;border-bottom:1px solid var(--line);gap:12px;flex-wrap:wrap}
+.sched-foot{display:flex;justify-content:space-between;align-items:center;padding:15px 22px;gap:12px;flex-wrap:wrap;background:#fafbfc}
+.pill-ok{background:#e6f4ea;color:#137333;padding:4px 11px;border-radius:99px;font-size:12px;font-weight:600}
+.pill-loc{background:#eef2ff;color:#2f54eb;padding:5px 11px;border-radius:7px;font-size:12px;font-weight:500}
+.pill-sc{background:#f1f5f9;color:#334155;padding:5px 11px;border-radius:7px;font-size:12px}
+.pill-warn{background:#fef3c7;color:#b45309;padding:5px 11px;border-radius:7px;font-size:12px;font-weight:500}
+.btn-pri{background:var(--acc);color:#fff;border:0;padding:9px 20px;border-radius:8px;cursor:pointer;font:inherit;font-weight:600}
+.sched-pillars{display:flex;justify-content:center;gap:12px;flex-wrap:wrap;max-width:860px;margin:20px auto 0}
+.pillar{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 14px;font-size:12px;color:#334155}.pillar b{color:var(--acc);margin-right:6px}
 @media(max-width:700px){body{grid-template-columns:1fr}nav{border:0}.sched-stats{grid-template-columns:repeat(2,1fr)}}
 </style>
 <nav><b>FilmBrain</b><button data-t="inbox" class="on">Inbox</button><button data-t="scenes">Scenes</button><button data-t="sched">Schedule</button><button data-t="rep">Reports</button><button data-t="stage">Stage</button><button data-t="set">Settings</button></nav>
-<main><div id="drop" tabindex="0">Drop scripts, briefs, cast lists, permits, or anything else for this shoot</div><div id="v"></div></main>
+<main><div class="topbar"><div class="brand">Film<span>Brain</span></div><div class="mute" style="font-size:13px">A calmer way to plan your shoot</div></div><div id="drop" style="display:none"></div><div id="v"></div></main>
 <script>
-const $=s=>document.querySelector(s),v=$('#v');let tab='inbox';
+const $=s=>document.querySelector(s),v=$('#v');let tab='sched';
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const KINDS=['script','storyboard','agency_brief','treatment','cast_list','crew_list','location_info','permit','insurance','contract','budget','schedule','call_sheet','wardrobe','props','reference_images','email','other'];
 const unwrap=async p=>{const r=await p;if(!r.ok){alert(r.error);throw new Error(r.error)}return r.data};
@@ -64,13 +66,14 @@ async function render(){
   v.querySelectorAll('[data-add]').forEach(b=>b.onclick=async()=>{const name=prompt('Element name (e.g. Rain tower, Steadicam):');if(!name)return;const cat=prompt('Category (props, wardrobe, sfx, vehicles, animals, stunts, camera):','props')||'props';await unwrap(fb.addElement(+b.dataset.add,cat.trim(),name.trim()));render()})}
  if(tab==='sched'){const docs=await unwrap(fb.docs()).catch(()=>[]);const fchips=docs.slice(0,4).map(x=>`<span class="chip"><b>${esc(x.name.split('.').pop().toUpperCase())}</b> ${esc(x.name)}</span>`).join('');
   v.innerHTML=`<div class="sched-hero"><h1>Drop in your files. Get a shoot plan.</h1><div class="mute">FilmBrain sorts the scenes, checks cast availability, and builds a first-pass schedule for you.</div></div>
-  <div id="sdrop" class="sched-drop"><div style="font-size:18px;margin-bottom:6px">&uarr;</div><b>Drop your production files here</b>
+  <div id="sdrop" class="sched-drop"><div class="up-icon">&uarr;</div><div><b>Drop your production files here</b></div>
   <div class="mute" style="margin:4px 0 12px">Script, cast list, location notes, or schedule brief. Add a few files or just start with your script.</div>
   <div style="margin-bottom:14px">${fchips||'<span class="mute">No files added yet</span>'}</div>
   <div class="row" style="justify-content:center"><button class="btn-pri" id="bs">Build my schedule</button><button class="b" id="sadd">+ Add files</button></div>
   <div class="mute" style="font-size:11px;margin-top:10px">Your files stay with this project. You can review every suggestion before applying it.</div></div>
   <div class="sched-steps">Files added &bull; <b>Schedule ready</b> &bull; Make small adjustments</div>
   <div id="sr"></div>
+  <div class="sched-pillars"><div class="pillar"><b>01</b>One main action: build the schedule</div><div class="pillar"><b>02</b>Only surface exceptions that need a human</div><div class="pillar"><b>03</b>Adjust with plain language or edit a day</div></div>
   <details style="max-width:860px;margin:14px auto 0"><summary class="mute" style="cursor:pointer">Schedule &amp; Call Sheet Settings (dates, lat/lon, hospital, cast unavailability)</summary>
   <div class="row" style="margin-top:8px"><label>Start <input type="date" id="sd"></label><label>Max pages/day <input type="number" id="cp" value="8" min="1" style="width:60px"></label><label>Lat <input id="la" size="8"></label><label>Lon <input id="lo" size="8"></label></div>
   <div class="row"><label>Project Title <input id="pt" value="Untitled" size="14"></label><label>Address <input id="adr" placeholder="123 Main St, LA" size="18"></label><label>Hospital <input id="hosp" placeholder="Cedars-Sinai" size="16"></label><label>Crew Call <input id="cc" value="07:00" size="6"></label></div>
