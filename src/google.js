@@ -58,9 +58,21 @@ async function writeSchedule(auth, clientId, sheetId, days) {
     const created = await sheetsRequest(auth, clientId, 'https://sheets.googleapis.com/v4/spreadsheets', {method:'POST',body:JSON.stringify({properties:{title:'FilmBrain Shoot Schedule'},sheets:[{properties:{title:'Shoot Schedule'}}]})});
     sheetId = created.data.spreadsheetId; auth = created.auth;
   }
-  const values = [['Day','Date','Type','Locations','Scenes','Eighths','Estimated Hours','Cast']];
-  for (const d of days) values.push([d.number,d.date,d.type,(d.locations||[]).join(' → '),(d.scenes||[]).join(', '),d.eighths,d.timing?.totalHours ?? '',(d.cast||[]).join(', ')]);
-  const range = encodeURIComponent("'Shoot Schedule'!A1:H");
+  const values = [];
+  for (const d of days) {
+    values.push([`DAY ${d.storyboardDay||d.number}`, d.date, `${d.type||'DAY'} SHOOT`, (d.locations||[]).join(' · '), '']);
+    values.push(['FRAMES','SCENE DESCRIPTION','CAST','TIMES','SCENE REQUIREMENTS']);
+    for (const e of d.events||[]) {
+      if (['Production Call','Breakfast RTS','General Crew Call','Lunch','Camera Wrap','Crew Out'].includes(e.kind)) values.push([e.kind,'','',e.start===e.end?e.start:`${e.start}–${e.end}`,'']);
+      else if (e.kind==='Company Move') values.push(['',`COMPANY MOVE · ${e.location}`,'',`${e.start}–${e.end}`,'Move to next setup']);
+      else if (e.kind==='SET'||e.kind==='SHOOT') {
+        values.push(['',`${e.location} · Scenes ${(e.sceneNumbers||[]).join(', ')}`,'',`${e.start}–${e.end} · ${e.kind}`,e.type||'']);
+        if(e.kind==='SHOOT') for(const s of e.scenes||[]) values.push([(s.frames||[]).map(f=>`${f.id}${f.frame?` ${f.frame}`:''}`).join('\n')||s.number,`${s.number} · ${s.heading||''}`,(s.characters||[]).join('\n'),'',[...(s.requirements||[]),...(s.frames||[]).flatMap(f=>f.requirements||[])].join('\n')]);
+      }
+    }
+    values.push(['','','','','']);
+  }
+  const range = encodeURIComponent("'Shoot Schedule'!A1:E");
   const saved = await sheetsRequest(auth, clientId, `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${range}?valueInputOption=USER_ENTERED`, {method:'PUT',body:JSON.stringify({values})});
   return { spreadsheetId:sheetId, url:`https://docs.google.com/spreadsheets/d/${sheetId}/edit`, auth:saved.auth };
 }
