@@ -9,6 +9,19 @@ generated:
 
 # FilmBrain Development Log
 
+## 2026-12-05 - Production-Ready Features, 13h Grading & Playwright Walkthrough
+* **Accomplished**:
+  * Swapped `better-sqlite3` for `sql.js` (zero native compilation) and secured Claude API key with Electron `safeStorage`.
+  * Fixed duplicate scenes bug when approving revised scripts (`superseded` status).
+  * Built **AD Prep Notes → Schedule** (`src/notes.js`), **Prep Radar** (`src/risk.js`), and **Shot Difficulty Grading & 13-Hour Commercial Day** (`src/grading.js`) informed by 50 real `"SHOOT DAY"` emails.
+  * Added Final Draft (`.fdx`) import (`src/ingest.js`), Open-Meteo weather (`src/weather.js`), Call Sheet fields, Revision Diff UI, Element Locks, Inline `+ Add`, and Personal Dictionary UI.
+  * Verified all unit tests (`script`, `ops`, `more`, `notes`, `risk`, `grading`) and captured 6 end-to-end Playwright screenshots in `screenshots/`.
+* **Current State**:
+  * All features committed and pushed to `OKAYMIMOT/filmbrain` (`main`).
+* **Next Steps**:
+  1. Run `npm install-scripts approve electron; npm rebuild electron; npm start` locally to launch the Electron desktop window.
+  2. Test with a live `.fdx` or `.pdf` script and export a draft Call Sheet PDF.
+
 ## 2026-12-04 - Project Handoff & OKF v0.2 Initialization
 * **Accomplished**:
   * Cloned `OKAYMIMOT/filmbrain` containing `FilmBrain_Handoff.md` and `filmbrain_source.txt`.
