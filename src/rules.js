@@ -1,5 +1,6 @@
 // Free, offline classifier and breakdown. Runs first; AI is optional. Personal dictionary: {never:[words], always:[{word,category}]}
 const { parseScript } = require('./script');
+const { isStoryboard } = require('./production_input');
 const K = { permit: /\b(film permit|permit no|permit number|filmla|permit)\b/gi, insurance: /\b(certificate of insurance|general liability|policy number|additional insured)\b/gi,
   contract: /\b(hereby|deal memo|location release|talent release|agreement|indemnif\w+)\b/gi, call_sheet: /\b(call sheet|crew call|general call|nearest hospital)\b/gi,
   schedule: /\b(shooting schedule|stripboard|day \d+ of \d+|company move)\b/gi, budget: /\b(top sheet|estimate|subtotal|fringes|grand total)\b/gi,
@@ -8,6 +9,7 @@ const K = { permit: /\b(film permit|permit no|permit number|filmla|permit)\b/gi,
 const STAGE = { script: 'development', agency_brief: 'development', treatment: 'development', budget: 'development', storyboard: 'pre-production', cast_list: 'pre-production', crew_list: 'pre-production', location_info: 'pre-production', permit: 'pre-production', insurance: 'pre-production', contract: 'pre-production', schedule: 'pre-production', wardrobe: 'pre-production', props: 'pre-production', call_sheet: 'production', other: 'unknown' };
 function classify(name, text) {
   const done = (kind, confidence, reasoning) => ({ kind, confidence, reasoning, stage: STAGE[kind] || 'unknown', summary: '', source: 'rules' });
+  if(isStoryboard(name,text)) return done('storyboard',0.96,'Found day headings and storyboard scene/shot identifiers.');
   const sc = parseScript(text || ''); if (sc.length >= 3) return done('script', 0.92, `Found ${sc.length} scene headings.`);
   const head = (text || '').split('\n')[0].toLowerCase();
   if (/,|\t/.test(head) && /(name)/.test(head) && /(phone|email|agent)/.test(head)) return /(character|actor|agent|cast)/.test(head) ? done('cast_list', 0.8, 'Table with names, contact info and actor/character columns.') : /(department|position|role)/.test(head) ? done('crew_list', 0.8, 'Table with names, contact info and department/position columns.') : done('other', 0.3, 'Contact table, unclear whether cast or crew.');
