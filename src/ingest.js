@@ -2,6 +2,7 @@ const fs = require('fs'), path = require('path'), crypto = require('crypto');
 async function extractText(file) {
   const ext = path.extname(file).toLowerCase();
   if (['.txt', '.fountain', '.md', '.csv', '.eml', '.json'].includes(ext)) return fs.readFileSync(file, 'utf8');
+  if (['.html','.htm'].includes(ext)) return fs.readFileSync(file,'utf8').replace(/<script\b[\s\S]*?<\/script>/gi,' ').replace(/<style\b[\s\S]*?<\/style>/gi,' ').replace(/<(?:iframe|svg)\b[^>]*>[\s\S]*?<\/(?:iframe|svg)>/gi,' ').replace(/<[^>]+>/g,' ').replace(/&nbsp;|&#160;/g,' ').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/\s+/g,' ').trim();
   if (ext === '.fdx') {
     const xml = fs.readFileSync(file, 'utf8');
     const out = [];
@@ -12,7 +13,31 @@ async function extractText(file) {
     }
     return out.join('\n');
   }
-  if (ext === '.pdf') return (await require('pdf-parse')(fs.readFileSync(file))).text;
+  if (ext === '.pdf') {
+    let currentDay='';
+    const text=(await require('pdf-parse')(fs.readFileSync(file),{pagerender:async page=>{
+      const content=await page.getTextContent({normalizeWhitespace:true,disableCombineTextItems:true});
+      const items=content.items.map(i=>({text:String(i.str||'').trim(),x:i.transform[4],y:i.transform[5]})).filter(i=>i.text);
+      const baselines=new Map();for(const i of items){const y=Math.round(i.y);if(!baselines.has(y))baselines.set(y,[]);baselines.get(y).push(i)}
+      const leftLines=[...baselines].map(([y,a])=>({y,items:a.filter(i=>i.x<140).sort((x,z)=>x.x-z.x),text:a.filter(i=>i.x<140).sort((x,z)=>x.x-z.x).map(i=>i.text).join('').replace(/\s+/g,'')}));
+      const dayLine=[...baselines].map(([y,a])=>({y,text:a.filter(i=>i.x<400).sort((x,z)=>x.x-z.x).map(i=>i.text).join('').replace(/\s+/g,'')})).find(i=>/^DAY(?:ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN|\d+)$/i.test(i.text));if(dayLine)currentDay=dayLine.text.replace(/^DAY/i,'DAY ');
+      const slates=leftLines.filter(i=>/^\d{1,3}[A-Z]?-\d{1,3}[A-Z]?$/i.test(i.text)).map(i=>({y:i.y,text:i.text})).sort((a,b)=>b.y-a.y);
+      if(!slates.length)return items.sort((a,b)=>b.y-a.y||a.x-b.x).map(i=>i.text).join('\n');
+      const rows=[];if(currentDay)rows.push(currentDay);
+      for(let n=0;n<slates.length;n++){
+        const slate=slates[n],upper=n===0?Infinity:(slates[n-1].y+slate.y)/2,lower=n===slates.length-1?-Infinity:(slate.y+slates[n+1].y)/2;
+        const cell=items.filter(i=>i.y<=upper&&i.y>lower&&i!==slate);
+        const get=(lo,hi)=>cell.filter(i=>i.x>=lo&&i.x<hi).sort((a,b)=>b.y-a.y||a.x-b.x).map(i=>i.text).join(' ').replace(/\s+/g,' ').trim();
+        const cellLines=(lo,hi)=>{const m=new Map();for(const i of cell.filter(i=>i.x>=lo&&i.x<hi)){const key=Math.round(i.y);if(!m.has(key))m.set(key,[]);m.get(key).push(i)}return [...m].sort((a,b)=>b[0]-a[0]).map(([,a])=>a.sort((x,y)=>x.x-y.x).map(x=>x.text).join(' ').trim()).filter(Boolean)};
+        let description=get(140,840).replace(/\bDAY\s*(?:ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN)\b/ig,'').replace(/^\s*(?:ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN)\s+/i,'').trim(),location=get(840,1190),tod=get(1190,1280);
+        if(!tod){const tm=location.match(/\s*(POST-GAME|MORNING|AFTERNOON|EVENING|NIGHT|DAWN|DUSK|SUNSET|DAY)$/i);if(tm){tod=tm[1];location=location.slice(0,tm.index).trim()}}
+        const crew=cellLines(1280,1610).join('|'),frames=cellLines(1610,1e6).join('|');
+        rows.push(`__SHOT__\t${slate.text.toUpperCase()}\t${description}\t${location}\t${tod}\t${crew}\t${frames}`);
+      }
+      return rows.join('\n');
+    }})).text;
+    return text;
+  }
   if (ext === '.docx') return (await require('mammoth').extractRawText({ path: file })).value;
   if (['.xlsx', '.xls'].includes(ext)) { const X = require('xlsx'); const wb = X.readFile(file);
     return wb.SheetNames.map(n => `## ${n}\n` + X.utils.sheet_to_csv(wb.Sheets[n])).join('\n'); }
