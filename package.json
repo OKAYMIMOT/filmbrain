@@ -5,7 +5,7 @@
   "scripts": {
     "start": "electron .",
     "rebuild": "echo No native rebuild needed",
-    "test": "node src/script.test.js && node src/ops.test.js && node src/more.test.js && node src/notes.test.js && node src/risk.test.js"
+    "test": "node src/script.test.js && node src/ops.test.js && node src/more.test.js && node src/notes.test.js && node src/risk.test.js && node src/google.test.js"
   },
   "dependencies": {
     "mammoth": "^1.8.0",
