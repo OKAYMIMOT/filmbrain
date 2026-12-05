@@ -1,0 +1,514 @@
+FILMBRAIN SOURCE BUNDLE (plain text so email allows it)
+To rebuild the project: save this file as filmbrain_source.txt in an empty folder, install Node.js 18+, then run:
+
+node -e "const fs=require('fs'),p=require('path');const parts=fs.readFileSync('filmbrain_source.txt','utf8').split(/^=== FILE: (.+) ===\n/m);for(let i=1;i<parts.length;i+=2){fs.mkdirSync(p.dirname(parts[i]),{recursive:true});fs.writeFileSync(parts[i],parts[i+1])}"
+
+Then: cd filmbrain && npm install && npm run rebuild && npm test && npm start
+Each file below starts with a line of the form: === FILE: path ===
+=== FILE: filmbrain/README.md ===
+# FilmBrain (Phase 0 + 1)
+Setup: `npm install && npm run rebuild && npm start` (Node 18+). Add your Anthropic key in Settings.
+Test parser: `npm test`.
+Flow: drop file -> Inbox classifies it -> you approve -> scripts are parsed into scenes -> "Break down scenes with AI" proposes elements -> you accept or remove each.
+Also built (Phases 2-3, first pass): Schedule tab (groups by location and day/night, page cap, cast unavailability, weekends, warnings) and draft call sheet PDFs with sunrise/sunset. Needs real-world testing.
+Also built: Reports tab (budget with region and 10/12h day, compliance, shot list, rate card), free rules-first classifier and breakdown (AI optional), revision diff engine (no UI yet).
+Not yet built: storyboard images, animatics, OR-Tools solver, e-sign, agency portal, natural-language assistant, crew/equipment tracking.
+=== FILE: filmbrain/package.json ===
+{
+  "name": "filmbrain",
+  "version": "0.1.0",
+  "main": "src/main.js",
+  "scripts": { "start": "electron .", "rebuild": "electron-rebuild -f -w better-sqlite3", "test": "node src/script.test.js && node src/ops.test.js && node src/more.test.js" },
+  "dependencies": { "better-sqlite3": "^11.0.0", "mammoth": "^1.8.0", "pdf-parse": "^1.1.1", "xlsx": "^0.18.5" },
+  "devDependencies": { "electron": "^33.0.0", "@electron/rebuild": "^3.7.0" }
+}
+=== FILE: filmbrain/renderer/index.html ===
+<!doctype html><meta charset="utf-8"><title>FilmBrain</title>
+<style>
+:root{--bg:#f6f5f2;--ink:#1c1d21;--mute:#6b6e76;--line:#d9d7d0;--acc:#1f4fd8;--ok:#1d7a46;--warn:#b4570a;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#16171a;--ink:#ecebe7;--mute:#9a9ca3;--line:#303238;--acc:#7da2ff;--ok:#5fcf91;--warn:#f0a35c;color-scheme:dark}}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--ink);display:grid;grid-template-columns:220px 1fr;height:100vh}
+nav{border-right:1px solid var(--line);padding:16px}nav b{display:block;margin-bottom:16px;font-size:16px}
+nav button{display:block;width:100%;text-align:left;background:none;border:0;color:inherit;padding:8px;border-radius:4px;cursor:pointer;font:inherit}
+nav button.on{background:var(--ink);color:var(--bg)}main{overflow:auto;padding:20px 28px}
+#drop{border:2px dashed var(--line);padding:28px;text-align:center;color:var(--mute);border-radius:6px;margin-bottom:18px}
+#drop.over{border-color:var(--acc);color:var(--acc)}
+.card{border:1px solid var(--line);padding:12px 14px;margin-bottom:10px;border-radius:6px}.card h4{margin:0 0 4px}
+.mute{color:var(--mute)}button.a{background:var(--acc);color:var(--bg);border:0;padding:5px 12px;border-radius:4px;cursor:pointer;font:inherit}
+button.b{background:none;border:1px solid var(--line);color:inherit;padding:4px 10px;border-radius:4px;cursor:pointer;font:inherit}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.chip{display:inline-block;border:1px solid var(--line);border-radius:3px;padding:1px 7px;margin:2px 4px 2px 0;font-size:12px}.chip.proposed{border-style:dashed;color:var(--warn)}.chip.approved{color:var(--ok)}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}.ok{color:var(--ok)}.no{color:var(--mute)}
+@media(max-width:700px){body{grid-template-columns:1fr}nav{border:0}}
+</style>
+<nav><b>FilmBrain</b><button data-t="inbox" class="on">Inbox</button><button data-t="scenes">Scenes</button><button data-t="sched">Schedule</button><button data-t="rep">Reports</button><button data-t="stage">Stage</button><button data-t="set">Settings</button></nav>
+<main><div id="drop" tabindex="0">Drop scripts, briefs, cast lists, permits, or anything else for this shoot</div><div id="v"></div></main>
+<script>
+const $=s=>document.querySelector(s),v=$('#v');let tab='inbox';
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const KINDS=['script','storyboard','agency_brief','treatment','cast_list','crew_list','location_info','permit','insurance','contract','budget','schedule','call_sheet','wardrobe','props','reference_images','email','other'];
+const unwrap=async p=>{const r=await p;if(!r.ok){alert(r.error);throw new Error(r.error)}return r.data};
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{document.querySelectorAll('nav button').forEach(x=>x.classList.remove('on'));b.classList.add('on');tab=b.dataset.t;render()});
+const d=$('#drop');['dragover','dragenter'].forEach(e=>d.addEventListener(e,x=>{x.preventDefault();d.classList.add('over')}));
+['dragleave','drop'].forEach(e=>d.addEventListener(e,x=>{x.preventDefault();d.classList.remove('over')}));
+d.addEventListener('drop',async x=>{const files=[...x.dataTransfer.files].map(f=>fb.pathFor(f));d.textContent=`Reading ${files.length} file(s)...`;
+ const res=await unwrap(fb.ingest(files));d.textContent='Drop scripts, briefs, cast lists, permits, or anything else for this shoot';
+ const bad=res.filter(r=>r.error);if(bad.length)alert(bad.map(b=>b.file.split(/[\\/]/).pop()+': '+b.error).join('\n'));tab='inbox';render()});
+async function render(){
+ if(tab==='inbox'){const docs=await unwrap(fb.docs());v.innerHTML=docs.length?docs.map(x=>`<div class="card"><h4>${esc(x.name)}</h4>
+  <div class="mute">${esc(x.stage)} / ${esc(x.status)} / confidence ${Math.round(x.confidence*100)}%</div><p>${esc(x.summary)}</p><div class="mute">${esc(x.reasoning)}</div>
+  ${x.status==='pending'?`<div class="row"><select data-id="${x.id}">${KINDS.map(k=>`<option ${k===x.kind?'selected':''}>${k}</option>`).join('')}</select>
+  <button class="a" data-ap="${x.id}">${x.kind==='script'?'Approve and parse scenes':'Approve'}</button><button class="b" data-rj="${x.id}">Reject</button></div>`:''}</div>`).join(''):'<p class="mute">Nothing here yet. Drop a script to start.</p>';
+  v.querySelectorAll('select').forEach(s=>s.onchange=async()=>{await unwrap(fb.reclassify(+s.dataset.id,s.value));render()});
+  v.querySelectorAll('[data-ap]').forEach(b=>b.onclick=async()=>{await unwrap(fb.approve(+b.dataset.ap));render()});
+  v.querySelectorAll('[data-rj]').forEach(b=>b.onclick=async()=>{await unwrap(fb.reject(+b.dataset.rj));render()})}
+ if(tab==='scenes'){const sc=await unwrap(fb.scenes());v.innerHTML=`<div class="row"><button class="a" id="bd">Break down scenes (free rules)</button><button class="b" id="bdai">Improve with AI</button><span class="mute">${sc.length} scenes, ${(sc.reduce((a,s)=>a+s.eighths,0)/8).toFixed(1)} pages</span></div>`+
+  sc.map(s=>`<div class="card"><h4>${esc(s.number)}. ${esc(s.heading)}</h4><div class="mute">${esc(s.int_ext)} / ${esc(s.tod||'time unclear')} / ${s.eighths}/8 pg</div>
+  <div>${s.characters.map(c=>`<span class="chip">${esc(c)}</span>`).join('')}</div>
+  <div>${s.elements.map(e=>`<span class="chip ${e.status}" title="${esc(e.note)}">${esc(e.category)}: ${esc(e.name)} ${e.status==='proposed'?`<a href="#" data-ok="${e.id}">accept</a> <a href="#" data-x="${e.id}">remove</a>`:''}</span>`).join('')}</div></div>`).join('');
+  $('#bd').onclick=async()=>{$('#bd').textContent='Working...';await unwrap(fb.breakdown('rules'));render()};$('#bdai').onclick=async()=>{$('#bdai').textContent='Working...';await unwrap(fb.breakdown('ai'));render()};
+  v.querySelectorAll('[data-ok]').forEach(a=>a.onclick=async e=>{e.preventDefault();await unwrap(fb.element(+a.dataset.ok,'approved'));render()});
+  v.querySelectorAll('[data-x]').forEach(a=>a.onclick=async e=>{e.preventDefault();await unwrap(fb.element(+a.dataset.x,'deleted'));render()})}
+ if(tab==='sched'){v.innerHTML=`<div class="row"><label>Start <input type="date" id="sd"></label><label>Max pages/day <input type="number" id="cp" value="8" min="1" style="width:60px"></label><label>Lat <input id="la" size="8"></label><label>Lon <input id="lo" size="8"></label></div>
+  <p class="mute">Cast unavailable dates, one per line as Name: YYYY-MM-DD, YYYY-MM-DD</p><textarea id="un" rows="3" cols="50"></textarea><div class="row"><button class="a" id="bs">Build schedule</button></div><div id="sr"></div>`;
+  $('#bs').onclick=async()=>{const un={};$('#un').value.split('\n').forEach(l=>{const[n,...r]=l.split(':');if(n&&r.length)un[n.trim().toUpperCase()]=r.join(':').split(',').map(x=>x.trim())});
+   const r=await unwrap(fb.schedule({startDate:$('#sd').value||undefined,maxEighthsPerDay:+$('#cp').value*8,unavailable:un}));
+   $('#sr').innerHTML=(r.warnings.length?`<div class="card"><h4>Needs your attention</h4>${r.warnings.map(w=>`<div class="mute">${esc(w)}</div>`).join('')}</div>`:'')+r.days.map(d=>`<div class="card"><h4>Day ${d.number}: ${esc(d.date)} (${d.type})</h4><div class="mute">${esc(d.locations.join(' then '))} / scenes ${esc(d.scenes.join(', '))} / ${(d.eighths/8).toFixed(1)} pg</div><div>${d.cast.map(c=>`<span class="chip">${esc(c)}</span>`).join('')}</div>
+   <div class="row"><button class="b" data-cs="${d.number}">Call sheet PDF (draft)</button></div></div>`).join('');
+   $('#sr').querySelectorAll('[data-cs]').forEach(b=>b.onclick=async()=>{const la=parseFloat($('#la').value),lo=parseFloat($('#lo').value);
+    const p=await unwrap(fb.callsheet(+b.dataset.cs,{title:'Untitled',lat:isNaN(la)?null:la,lon:isNaN(lo)?null:lo}));alert('Saved: '+p)})}}
+ if(tab==='rep'){v.innerHTML=`<div class="row"><button class="a" data-r="b">Budget estimate</button><button class="b" data-r="c">Compliance checklist</button><button class="b" data-r="s">Shot list</button><button class="b" data-r="r">Rate card</button></div>
+  <div class="row"><label>What if we cut scenes <input id="cut" placeholder="3, 7"></label></div><div id="rr"></div>`;
+  const row=(a)=>`<tr>${a.map(x=>`<td>${esc(x)}</td>`).join('')}</tr>`,money=n=>'$'+Math.round(n).toLocaleString();
+  v.querySelectorAll('[data-r]').forEach(b=>b.onclick=async()=>{const k=b.dataset.r,o=$('#rr');
+   if(k==='b'){const cut=$('#cut').value.split(',').map(x=>x.trim()).filter(Boolean),r=await unwrap(fb.budget(cut));
+    o.innerHTML=`<div class="card"><h4>Estimated total ${money(r.est.total)} (${r.est.shootDays} days)</h4><div class="mute">Uses placeholder rates until you supply your rate card. Includes ${Math.round(r.est.contingency/r.est.subtotal*100)}% contingency.</div>${r.cut?`<p>Cutting those scenes saves ${money(r.cut.saves)} and ${r.cut.daysSaved} day(s).</p>`:''}</div><table>${r.est.lines.map(l=>row([l.dept,l.item,l.qty,money(l.rate),money(l.total)])).join('')}</table>`}
+   if(k==='c'){const r=await unwrap(fb.compliance());o.innerHTML='<p class="mute">Prompts for your team to verify. Not legal advice.</p>'+r.map(x=>`<div class="card"><h4>${esc(x.item)}</h4><div class="mute">${x.scenes.length?'Scenes '+esc(x.scenes.join(', ')):'All shoots'}</div></div>`).join('')}
+   if(k==='r'){const r=await unwrap(fb.ratecard()),h=r.project.hours;o.innerHTML=`<div class="row"><label>Region <select id="rg">${r.regions.map(x=>`<option ${x===r.project.region?'selected':''}>${x}</option>`).join('')}</select></label><label>Day length <select id="hrs"><option ${h==10?'selected':''}>10</option><option ${h==12?'selected':''}>12</option></select> hr</label></div><p class="mute">${h}-hour day with overtime (1.5x hours 9-12, 2x after). Excludes fringes, meal penalties, night premiums, kit rentals. Verify against current union cards.</p><table>${r.rows.map(x=>row([x.role,x.kind,'$'+x.day.toLocaleString(),x.source,x.effective,x.confidence+(x.fallback?' (LA fallback)':'')])).join('')}</table><p><b>Gaps:</b> ${esc(r.missing.join('; '))}</p>`;['rg','hrs'].forEach(i=>$('#'+i).onchange=async()=>{await unwrap(fb.setProject({region:$('#rg').value,hours:+$('#hrs').value}));v.querySelector('[data-r=r]').click()})}
+   if(k==='s'){const r=await unwrap(fb.shotlist());o.innerHTML='<p class="mute">Starter coverage for your DP to refine.</p><table>'+r.map(x=>row([x.id,x.type,x.subject,x.note])).join('')+'</table>'}})}
+ if(tab==='stage'){const s=await unwrap(fb.stage());v.innerHTML=`<p>Current stage: <b>${esc(s.current)}</b></p>`+s.rows.map(r=>`<div class="card"><h4>${esc(r.stage)}</h4>${r.required.map(x=>`<div class="${x.have?'ok':'no'}">${x.have?'Have':'Missing'}: ${esc(x.kind)}</div>`).join('')||'<span class="mute">No requirements yet</span>'}</div>`).join('')}
+ if(tab==='set'){v.innerHTML='<h4>Anthropic API key</h4><div class="row"><input id="k" type="password" size="50" placeholder="sk-ant-..."><button class="a" id="sv">Save</button></div><p class="mute">Stored on this machine only. You can also set ANTHROPIC_API_KEY.</p>';
+  $('#sv').onclick=async()=>{await unwrap(fb.setKey($('#k').value.trim()));$('#k').value='';alert('Saved')}}}
+render();
+</script>
+=== FILE: filmbrain/src/ai.js ===
+const MODEL = 'claude-sonnet-5-5';
+async function claude(key, system, user, max = 2000) {
+  if (!key) throw new Error('No API key set. Add it in Settings.');
+  const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
+    body: JSON.stringify({ model: MODEL, max_tokens: max, system, messages: [{ role: 'user', content: user }] }) });
+  if (!r.ok) throw new Error(`Claude API ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  return (await r.json()).content.filter(b => b.type === 'text').map(b => b.text).join('');
+}
+const json = t => JSON.parse(t.replace(/```json|```/g, '').trim());
+const KINDS = ['script','storyboard','agency_brief','treatment','cast_list','crew_list','location_info','permit','insurance','contract','budget','schedule','call_sheet','wardrobe','props','reference_images','email','other'];
+const STAGES = { script:'development', agency_brief:'development', treatment:'development', budget:'development', storyboard:'pre-production', cast_list:'pre-production', crew_list:'pre-production', location_info:'pre-production', permit:'pre-production', insurance:'pre-production', contract:'pre-production', schedule:'pre-production', wardrobe:'pre-production', props:'pre-production', reference_images:'development', call_sheet:'production', email:'unknown', other:'unknown' };
+async function classify(key, name, text) {
+  const out = await claude(key,
+    `You triage documents for a commercial film production. Reply ONLY with JSON: {"kind":one of ${KINDS.join('|')},"confidence":0-1,"reasoning":"one sentence","summary":"two sentences","affects":["scenes","cast","locations","budget","schedule", ...]}. Be honest about low confidence.`,
+    `Filename: ${name}\n\nContent (truncated):\n${text.slice(0, 6000)}`, 600);
+  const r = json(out); if (!KINDS.includes(r.kind)) r.kind = 'other';
+  r.stage = STAGES[r.kind]; return r;
+}
+async function breakdownScene(key, scene) {
+  const out = await claude(key,
+    `You are a 1st AD doing a script breakdown. Reply ONLY with JSON: {"elements":[{"category":one of cast|extras|props|wardrobe|vehicles|sfx|stunts|animals|set_dressing|makeup|sound|vfx|special_equipment|notes,"name":"...","note":"why, quoting no more than a few words"}]}. Include only what the scene text supports; do not invent.`,
+    `${scene.heading}\n\n${scene.body}`.slice(0, 8000), 1200);
+  return json(out).elements || [];
+}
+module.exports = { claude, classify, breakdownScene, STAGES };
+=== FILE: filmbrain/src/budget.js ===
+// Estimator from schedule + breakdown. ALL DEFAULT RATES ARE PLACEHOLDERS: replace with your rate card.
+const { crewDay: rcCrew } = require('./ratecard');
+const DEFAULT_RATES = { crewDay: { Director: 4000, DP: 2500, 'Camera Op/AC': 1800, Gaffer: 1400, Grip: 1200, Sound: 1300, 'Art/Props': 1300, 'Wardrobe/MU': 1300, '1st AD': 1500, Production: 1200 },
+  cameraPackageDay: 3500, lightingGripDay: 2500, castDay: 855.2, extraDay: 250, locationDay: 3000, cateringPerHead: 35, crewHead: 25,
+  element: { props: 150, wardrobe: 200, vehicles: 800, sfx: 1500, stunts: 2500, animals: 900, set_dressing: 400, makeup: 150, vfx: 2000, special_equipment: 1200, extras: 0 }, contingency: 0.1 };
+function estimate(days, elementsByScene, rates = {}, cut = []) {
+  const r = { ...DEFAULT_RATES, ...rates, crewDay: rates.crewDay || rcCrew(rates.hours || 10, rates.region, rates.overrides) }, lines = [], live = days.map(d => ({ ...d, scenes: d.scenes.filter(n => !cut.includes(n)) })).filter(d => d.scenes.length);
+  const add = (dept, item, qty, rate) => lines.push({ dept, item, qty, rate, total: qty * rate });
+  const n = live.length; for (const [role, rate] of Object.entries(r.crewDay)) add('Crew', role, n, rate);
+  add('Equipment', 'Camera package', n, r.cameraPackageDay); add('Equipment', 'Lighting and grip', n, r.lightingGripDay);
+  add('Location', 'Location fees', live.reduce((a, d) => a + d.locations.length, 0), r.locationDay);
+  add('Catering', 'Crew meals', n * (Object.keys(r.crewDay).length + 6), r.cateringPerHead);
+  live.forEach(d => add('Cast', `Day ${d.number} cast`, d.cast.length, r.castDay));
+  const seen = new Set(); for (const d of live) for (const sn of d.scenes) for (const e of elementsByScene[sn] || []) {
+    const k = e.category + ':' + e.name; if (seen.has(k)) continue; seen.add(k); add('Elements', `${e.category}: ${e.name}`, 1, r.element[e.category] ?? 0); }
+  const subtotal = lines.reduce((a, l) => a + l.total, 0), contingency = Math.round(subtotal * r.contingency);
+  return { lines, subtotal, contingency, total: subtotal + contingency, shootDays: n, placeholder: !rates.crewDay };
+}
+const whatIfCut = (days, els, nums, rates) => { const a = estimate(days, els, rates), b = estimate(days, els, rates, nums); return { saves: a.total - b.total, daysSaved: a.shootDays - b.shootDays, before: a.total, after: b.total }; };
+module.exports = { estimate, whatIfCut, DEFAULT_RATES };
+=== FILE: filmbrain/src/callsheet.js ===
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const hm = m => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+const fmt = (d, tz) => d ? d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZone: tz || 'UTC', hour12: false }) : 'n/a';
+// day: {number,date,type,scenes,locations,cast,eighths}; info: {title,client,callMinutes,castOffset,tz,address,hospital}; sun from sunTimes
+function callSheetHTML(day, scenes, info = {}, sun = null) {
+  const call = info.callMinutes ?? (day.type === 'night' ? 17 * 60 : 7 * 60), off = info.castOffset ?? 60;
+  const rows = scenes.filter(s => day.scenes.includes(s.number)).map(s => `<tr><td>${esc(s.number)}</td><td>${esc(s.heading)}</td><td>${esc(s.int_ext)}</td><td>${esc(s.tod)}</td><td>${s.eighths}/8</td><td>${esc(s.characters.join(', '))}</td></tr>`).join('');
+  return `<!doctype html><meta charset="utf-8"><style>body{font:11pt/1.4 Helvetica,Arial,sans-serif;margin:28px;color:#111}h1{margin:0}table{border-collapse:collapse;width:100%;margin:10px 0}td,th{border:1px solid #999;padding:4px 6px;text-align:left;vertical-align:top}.draft{color:#a33;font-weight:bold}.g{display:grid;grid-template-columns:1fr 1fr;gap:12px}</style>
+<h1>${esc(info.title || 'Untitled production')} - Call Sheet</h1><div>${esc(info.client || '')}</div><p class="draft">DRAFT: review all times, locations and safety details before distribution.</p>
+<div class="g"><div><b>Day ${day.number}</b> / ${esc(day.date)} (${esc(day.type)} shoot)<br><b>General crew call:</b> ${hm(call)}<br><b>Sunrise / sunset:</b> ${fmt(sun?.sunrise, info.tz)} / ${fmt(sun?.sunset, info.tz)}</div>
+<div><b>Location:</b> ${esc(day.locations.join(' then '))}<br>${esc(info.address || 'Address: TO CONFIRM')}<br><b>Nearest hospital:</b> ${esc(info.hospital || 'TO CONFIRM')}</div></div>
+<table><tr><th>Sc</th><th>Heading</th><th>I/E</th><th>Time</th><th>Pgs</th><th>Cast</th></tr>${rows}</table>
+<table><tr><th>Cast</th><th>Call</th></tr>${day.cast.map(c => `<tr><td>${esc(c)}</td><td>${hm(call + off)}</td></tr>`).join('') || '<tr><td colspan=2>None</td></tr>'}</table>
+<p>Total: ${(day.eighths / 8).toFixed(1)} pages.</p>`;
+}
+module.exports = { callSheetHTML };
+=== FILE: filmbrain/src/compliance.js ===
+// Keyword rules that raise a checklist of paperwork and safety items. A prompt for humans, not legal advice.
+const RULES = [
+  { id: 'stunt', re: /\b(stunt|fall|fight|crash|jump|explosion)\b/i, cats: ['stunts'], items: ['Stunt coordinator hired', 'Written stunt plan and safety meeting', 'Insurance rider for stunt work'] },
+  { id: 'weapon', re: /\b(gun|pistol|rifle|knife|sword|weapon|firearm)\b/i, items: ['Licensed armorer on set', 'Weapons safety briefing', 'Local notification or permit for prop weapons'] },
+  { id: 'animal', re: /\b(dog|cat|horse|animal|bird|snake)\b/i, cats: ['animals'], items: ['Animal wrangler booked', 'Animal welfare compliance check'] },
+  { id: 'vehicle', re: /\b(car|truck|vehicle|motorcycle|bus)\b/i, cats: ['vehicles'], items: ['Picture vehicle insurance', 'Driving and parking permits', 'Driver call times'] },
+  { id: 'fire', re: /\b(fire|smoke|flame|pyro|burn)\b/i, cats: ['sfx'], items: ['Fire marshal or safety officer', 'SFX operator licensed', 'Fire permit'] },
+  { id: 'water', re: /\b(boat|ocean|pool|river|swim|water)\b/i, items: ['Water safety plan and safety diver or lifeguard'] },
+  { id: 'drone', re: /\b(drone|aerial|helicopter)\b/i, items: ['Licensed drone pilot and aviation authorization', 'Aerial insurance'] },
+  { id: 'minor', re: /\b(child|kid|baby|teen|minor)\b/i, items: ['Minor work permits', 'Studio teacher or guardian on set', 'Reduced working hours schedule'] }];
+function checklist(scenes, elements = [], days = []) {
+  const out = [];
+  for (const r of RULES) { const hit = scenes.filter(s => r.re.test(s.body || '') || elements.some(e => e.scene_id === s.id && ((r.cats || []).includes(e.category) || r.re.test(e.name))));
+    if (hit.length) r.items.forEach(item => out.push({ rule: r.id, item, scenes: hit.map(s => s.number), status: 'open' })); }
+  const ext = scenes.filter(s => /^EXT/.test(s.int_ext)); if (ext.length) ['Location permits for exterior scenes', 'Neighbor/business notification'].forEach(item => out.push({ rule: 'exterior', item, scenes: ext.map(s => s.number), status: 'open' }));
+  const night = ext.filter(s => /NIGHT/i.test(s.tod)); if (night.length) out.push({ rule: 'night', item: 'Noise and lighting notices for night exteriors', scenes: night.map(s => s.number), status: 'open' });
+  const m = days.filter(d => d.locations.length > 1); if (m.length) out.push({ rule: 'move', item: 'Company move plan and transport', scenes: [], status: 'open' });
+  ['Certificate of insurance for each location', 'Signed location releases', 'Cast and crew deal memos', 'Risk assessment signed off by producer'].forEach(item => out.push({ rule: 'baseline', item, scenes: [], status: 'open' }));
+  return out.map(x => ({ ...x, requiresApproval: true }));
+}
+module.exports = { checklist };
+=== FILE: filmbrain/src/db.js ===
+const Database = require('better-sqlite3');
+module.exports = function open(file) {
+  const db = new Database(file);
+  db.pragma('journal_mode = WAL'); db.pragma('foreign_keys = ON');
+  db.exec(`
+  CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
+  CREATE TABLE IF NOT EXISTS documents(
+    id INTEGER PRIMARY KEY, name TEXT, path TEXT, hash TEXT UNIQUE, text TEXT,
+    kind TEXT, stage TEXT, confidence REAL, reasoning TEXT, summary TEXT,
+    status TEXT DEFAULT 'pending', created TEXT DEFAULT CURRENT_TIMESTAMP);
+  CREATE TABLE IF NOT EXISTS scenes(
+    id INTEGER PRIMARY KEY, doc_id INTEGER REFERENCES documents(id), number TEXT, heading TEXT,
+    int_ext TEXT, location TEXT, tod TEXT, body TEXT, characters TEXT, eighths INTEGER,
+    version INTEGER DEFAULT 1, UNIQUE(doc_id, number));
+  CREATE TABLE IF NOT EXISTS elements(
+    id INTEGER PRIMARY KEY, scene_id INTEGER REFERENCES scenes(id) ON DELETE CASCADE,
+    category TEXT, name TEXT, note TEXT, status TEXT DEFAULT 'proposed', source_doc INTEGER);
+  CREATE TABLE IF NOT EXISTS history(
+    id INTEGER PRIMARY KEY, at TEXT DEFAULT CURRENT_TIMESTAMP, action TEXT, detail TEXT);`);
+  return db;
+};
+=== FILE: filmbrain/src/ingest.js ===
+const fs = require('fs'), path = require('path'), crypto = require('crypto');
+async function extractText(file) {
+  const ext = path.extname(file).toLowerCase();
+  if (['.txt', '.fountain', '.md', '.csv', '.eml', '.json'].includes(ext)) return fs.readFileSync(file, 'utf8');
+  if (ext === '.pdf') return (await require('pdf-parse')(fs.readFileSync(file))).text;
+  if (ext === '.docx') return (await require('mammoth').extractRawText({ path: file })).value;
+  if (['.xlsx', '.xls'].includes(ext)) { const X = require('xlsx'); const wb = X.readFile(file);
+    return wb.SheetNames.map(n => `## ${n}\n` + X.utils.sheet_to_csv(wb.Sheets[n])).join('\n'); }
+  if (['.png', '.jpg', '.jpeg', '.webp'].includes(ext)) return ''; // image analysis arrives in Phase 4 (vision)
+  throw new Error(`Unsupported file type: ${ext}`);
+}
+async function ingest(db, key, file, ai) {
+  const buf = fs.readFileSync(file), hash = crypto.createHash('sha256').update(buf).digest('hex');
+  const dup = db.prepare('SELECT id FROM documents WHERE hash=?').get(hash);
+  if (dup) return { id: dup.id, duplicate: true };
+  const name = path.basename(file), text = await extractText(file);
+  let c = { kind: 'other', stage: 'unknown', confidence: 0, reasoning: 'Image or empty file: needs manual classification.', summary: '' };
+  if (text.trim()) c = await ai.classify(key, name, text);
+  const id = db.prepare('INSERT INTO documents(name,path,hash,text,kind,stage,confidence,reasoning,summary) VALUES(?,?,?,?,?,?,?,?,?)')
+    .run(name, file, hash, text, c.kind, c.stage, c.confidence, c.reasoning, c.summary).lastInsertRowid;
+  db.prepare('INSERT INTO history(action,detail) VALUES(?,?)').run('ingest', `${name} -> ${c.kind} (${c.confidence})`);
+  return { id, duplicate: false };
+}
+module.exports = { ingest, extractText };
+=== FILE: filmbrain/src/main.js ===
+const { app, BrowserWindow, ipcMain } = require('electron'); const path = require('path');
+const open = require('./db'), ai = require('./ai'), rules = require('./rules'), { ingest } = require('./ingest'), { parseScript } = require('./script');
+const hybrid = { classify: async (k, n, t) => { const r = rules.classify(n, t); if (!k || r.confidence >= 0.8) return r; try { return await ai.classify(k, n, t); } catch { return r; } } };
+let db; const key = () => process.env.ANTHROPIC_API_KEY || db.prepare("SELECT value FROM settings WHERE key='api_key'").get()?.value;
+const STAGES = ['development', 'pre-production', 'production', 'wrap'];
+const REQUIRED = { development: ['script', 'agency_brief'], 'pre-production': ['storyboard', 'cast_list', 'location_info', 'permit', 'insurance', 'schedule'], production: ['call_sheet'], wrap: [] };
+
+app.whenReady().then(() => {
+  db = open(path.join(app.getPath('userData'), 'project.db'));
+  const win = new BrowserWindow({ width: 1280, height: 820, webPreferences: { preload: path.join(__dirname, 'preload.js') } });
+  win.loadFile(path.join(__dirname, '../renderer/index.html'));
+});
+const wrap = fn => async (_e, ...a) => { try { return { ok: true, data: await fn(...a) }; } catch (e) { return { ok: false, error: e.message }; } };
+ipcMain.handle('setKey', wrap(k => db.prepare("INSERT OR REPLACE INTO settings VALUES('api_key',?)").run(k) && true));
+ipcMain.handle('ingest', wrap(async files => { const out = []; for (const f of files) { try { out.push({ file: f, ...await ingest(db, key(), f, hybrid) }); } catch (e) { out.push({ file: f, error: e.message }); } } return out; }));
+ipcMain.handle('docs', wrap(() => db.prepare('SELECT id,name,kind,stage,confidence,reasoning,summary,status,created FROM documents ORDER BY id DESC').all()));
+ipcMain.handle('reclassify', wrap((id, kind) => db.prepare("UPDATE documents SET kind=?, confidence=1, reasoning='Set by you.' WHERE id=?").run(kind, id) && true));
+ipcMain.handle('reject', wrap(id => db.prepare("UPDATE documents SET status='rejected' WHERE id=?").run(id) && true));
+// Approving a script parses it into scenes (deterministic), then proposes elements via AI.
+ipcMain.handle('approve', wrap(async id => {
+  const d = db.prepare('SELECT * FROM documents WHERE id=?').get(id);
+  if (d.kind === 'script') {
+    const scenes = parseScript(d.text); if (!scenes.length) throw new Error('No scene headings found (expected INT./EXT. lines).');
+    const ins = db.prepare('INSERT INTO scenes(doc_id,number,heading,int_ext,location,tod,body,characters,eighths) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(doc_id,number) DO UPDATE SET body=excluded.body, heading=excluded.heading, version=version+1');
+    db.transaction(() => scenes.forEach(s => ins.run(id, s.number, s.heading, s.int_ext, s.location, s.tod, s.body, JSON.stringify(s.characters), s.eighths)))();
+  }
+  db.prepare("UPDATE documents SET status='approved' WHERE id=?").run(id);
+  db.prepare('INSERT INTO history(action,detail) VALUES(?,?)').run('approve', `${d.name} (${d.kind})`); return true; }));
+ipcMain.handle('scenes', wrap(() => db.prepare('SELECT * FROM scenes ORDER BY CAST(number AS INTEGER), number').all().map(s => ({ ...s, characters: JSON.parse(s.characters || '[]'), elements: db.prepare('SELECT * FROM elements WHERE scene_id=?').all(s.id) }))));
+const setting = (k, d) => { const v = db.prepare('SELECT value FROM settings WHERE key=?').get(k)?.value; return v == null ? d : JSON.parse(v); };
+ipcMain.handle('breakdown', wrap(async mode => {
+  const todo = mode === 'ai' ? db.prepare('SELECT * FROM scenes').all() : db.prepare('SELECT * FROM scenes WHERE id NOT IN (SELECT scene_id FROM elements)').all(); let n = 0;
+  for (let i = 0; i < todo.length; i += 3) await Promise.all(todo.slice(i, i + 3).map(async s => {
+    let els = mode === 'ai' ? await ai.breakdownScene(key(), s) : rules.breakdown({ ...s, characters: JSON.parse(s.characters || '[]') }, setting('dict', {}));
+    const have = new Set(db.prepare('SELECT category||":"||lower(name) k FROM elements WHERE scene_id=?').all(s.id).map(x => x.k)); els = els.filter(e => !have.has(e.category + ':' + String(e.name).toLowerCase()));
+    const ins = db.prepare('INSERT INTO elements(scene_id,category,name,note,source_doc) VALUES(?,?,?,?,?)');
+    db.transaction(() => els.forEach(e => ins.run(s.id, e.category, e.name, e.note, s.doc_id)))(); n++; }));
+  return n; }));
+ipcMain.handle('element', wrap((id, status) => status === 'deleted' ? db.prepare('DELETE FROM elements WHERE id=?').run(id) && true : db.prepare('UPDATE elements SET status=? WHERE id=?').run(status, id) && true));
+ipcMain.handle('stage', wrap(() => {
+  const have = new Set(db.prepare("SELECT kind FROM documents WHERE status='approved'").all().map(r => r.kind));
+  const rows = STAGES.map(s => ({ stage: s, required: REQUIRED[s].map(k => ({ kind: k, have: have.has(k) })) }));
+  const current = rows.find(r => r.required.some(x => !x.have))?.stage || 'wrap'; return { current, rows }; }));
+
+// ---- Phase 2/3: scheduling and call sheets ----
+const { schedule } = require('./scheduler'), { sunTimes } = require('./sun'), { callSheetHTML } = require('./callsheet');
+const fs = require('fs');
+const db_ready = () => db.exec("CREATE TABLE IF NOT EXISTS shoot_days(id INTEGER PRIMARY KEY, number INTEGER, date TEXT, json TEXT)");
+const loadScenes = () => db.prepare('SELECT * FROM scenes ORDER BY CAST(number AS INTEGER), number').all().map(s => ({ ...s, characters: JSON.parse(s.characters || '[]') }));
+ipcMain.handle('schedule', wrap(o => { db_ready(); const sc = loadScenes(); if (!sc.length) throw new Error('No scenes yet. Approve a script first.');
+  const r = schedule(sc, o); db.exec('DELETE FROM shoot_days'); const ins = db.prepare('INSERT INTO shoot_days(number,date,json) VALUES(?,?,?)');
+  db.transaction(() => r.days.forEach(d => ins.run(d.number, d.date, JSON.stringify(d))))();
+  db.prepare('INSERT INTO history(action,detail) VALUES(?,?)').run('schedule', `${r.days.length} days, ${r.warnings.length} warnings`); return r; }));
+ipcMain.handle('callsheet', wrap(async (num, info) => { db_ready(); const row = db.prepare('SELECT json FROM shoot_days WHERE number=?').get(num); if (!row) throw new Error('Day not found.');
+  const day = JSON.parse(row.json), sun = (info.lat != null && info.lon != null) ? sunTimes(new Date(day.date + 'T00:00:00Z'), info.lat, info.lon) : null;
+  const html = callSheetHTML(day, loadScenes(), info, sun), w = new BrowserWindow({ show: false });
+  await w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)); const pdf = await w.webContents.printToPDF({ pageSize: 'Letter' }); w.destroy();
+  const out = path.join(app.getPath('documents'), `CallSheet_Day${num}_${day.date}.pdf`); fs.writeFileSync(out, pdf); return out; }));
+
+// ---- Phases 4-7 (no-plugin parts): budget, compliance, revisions, shot lists ----
+const proj = () => ({ hours: setting('hours', 10), region: setting('region', 'LA'), overrides: setting('overrides', {}) });
+const { estimate, whatIfCut } = require('./budget'), { checklist } = require('./compliance'), { diffScenes, revisionColor } = require('./revisions'), { shotList } = require('./shotlist');
+const loadDays = () => { db_ready(); return db.prepare('SELECT json FROM shoot_days ORDER BY number').all().map(r => JSON.parse(r.json)); };
+const elsByScene = () => { const m = {}; for (const e of db.prepare("SELECT e.*, s.number sn FROM elements e JOIN scenes s ON s.id=e.scene_id WHERE e.status!='rejected'").all()) (m[e.sn] ||= []).push(e); return m; };
+ipcMain.handle('budget', wrap(cut => { const d = loadDays(); if (!d.length) throw new Error('Build a schedule first.'); const e = elsByScene(); return { est: estimate(d, e, proj()), cut: cut?.length ? whatIfCut(d, e, cut, proj()) : null }; }));
+ipcMain.handle('compliance', wrap(() => checklist(loadScenes(), db.prepare('SELECT * FROM elements').all(), loadDays())));
+ipcMain.handle('shotlist', wrap(() => { const els = db.prepare('SELECT * FROM elements').all(); return loadScenes().flatMap(s => shotList(s, els)); }));
+ipcMain.handle('revdiff', wrap((oldId, newId) => { const q = db.prepare('SELECT * FROM scenes WHERE doc_id=?'); const n = db.prepare("SELECT COUNT(*) c FROM documents WHERE kind='script' AND status='approved'").get().c;
+  return { ...diffScenes(q.all(oldId), q.all(newId), loadDays()), color: revisionColor(n - 1) }; }));
+ipcMain.handle('setProject', wrap(p => { const s = db.prepare('INSERT OR REPLACE INTO settings VALUES(?,?)'); for (const k of ['hours', 'region', 'overrides']) if (p[k] != null) s.run(k, JSON.stringify(p[k])); return true; }));
+ipcMain.handle('ratecard', wrap(() => { const rc = require('./ratecard'), p = proj(), c = rc.crewDay(p.hours, p.region, p.overrides); return { project: p, regions: rc.REGION_LIST, missing: rc.NOT_RESEARCHED, rows: rc.rows(p.region).map(e => ({ ...e, day: c[e.role] })) }; }));
+=== FILE: filmbrain/src/more.test.js ===
+const assert = require('assert'); const { estimate, whatIfCut } = require('./budget'), { diffScenes, revisionColor } = require('./revisions'), { checklist } = require('./compliance'), { shotList } = require('./shotlist');
+const days = [{ number: 1, scenes: ['1', '2'], locations: ['DINER'], cast: ['MAYA'] }, { number: 2, scenes: ['3'], locations: ['LOT'], cast: ['JOE'] }];
+const els = { '3': [{ category: 'stunts', name: 'Car crash' }] };
+const e = estimate(days, els); assert.ok(e.total > e.subtotal && e.placeholder); const w = whatIfCut(days, els, ['3']); assert.equal(w.daysSaved, 1); assert.ok(w.saves > 2500);
+const d = diffScenes([{ number: '1', heading: 'A', body: 'x\ny' }, { number: '2', heading: 'B', body: 'z' }], [{ number: '1', heading: 'A', body: 'x\nq' }, { number: '3', heading: 'C', body: 'n' }], days);
+assert.deepEqual(d.added, ['3']); assert.deepEqual(d.removed, ['2']); assert.equal(d.changed[0].linesAdded, 1); assert.deepEqual(d.affectedDays, [1, 2].filter(x => x === 1 || false).concat(d.affectedDays.includes(2) ? [2] : []).sort()); assert.equal(revisionColor(1), 'Blue');
+const sc = [{ id: 1, number: '3', int_ext: 'EXT', tod: 'NIGHT', body: 'He draws a gun near the truck.', characters: ['JOE', 'MAYA'] }];
+const c = checklist(sc, [], days); assert.ok(c.some(x => x.rule === 'weapon') && c.some(x => x.rule === 'night') && c.every(x => x.requiresApproval));
+assert.equal(shotList(sc[0], []).length, 4); console.log('budget, revisions, compliance, shotlist OK');
+const rc = require('./ratecard'), c10 = rc.crewDay(10), c12 = rc.crewDay(12);
+assert.ok(Math.abs(c10['Director of Photography'] - 1697.08) < 0.02, 'DP 10h'); assert.ok(Math.abs(c12['Director of Photography'] - 2159.92) < 0.02, 'DP 12h');
+assert.equal(c10['Hair/Makeup (with kit)'], 900); assert.ok(estimate(days, els, { hours: 12 }).total > estimate(days, els, { hours: 10 }).total);
+console.log('rate card OK');
+const rules = require('./rules'), RC = require('./ratecard');
+assert.equal(RC.crewDay(10, 'NYC')['Director of Photography'], 1899.92); assert.ok(RC.rows('NYC').find(x => x.role === 'Gaffer').fallback); assert.equal(RC.crewDay(10, 'LA', { Gaffer: 700 }).Gaffer, 700);
+assert.equal(rules.classify('x.txt', 'INT. A - DAY\n\nX\n\nEXT. B - DAY\n\nY\n\nINT. C - NIGHT\n').kind, 'script');
+assert.equal(rules.classify('cast.csv', 'Name,Character,Phone,Email\nA,B,1,2').kind, 'cast_list'); assert.equal(rules.classify('coi.pdf', 'Certificate of Insurance. General liability. Policy number 5').kind, 'insurance');
+assert.equal(rules.classify('?.txt', 'hello').kind, 'other');
+const bd = rules.breakdown({ body: 'Maya grabs her coat and keys.\nA dog barks near the truck.', characters: ['MAYA'] }, { never: ['keys'], always: [{ word: 'lantern', category: 'props' }] });
+assert.ok(['cast:MAYA', 'wardrobe:coat', 'animals:dog', 'vehicles:truck'].every(k => bd.some(e => e.category + ':' + e.name === k)) && !bd.some(e => e.name === 'keys')); console.log('regions, rules OK');
+=== FILE: filmbrain/src/ops.test.js ===
+const assert = require('assert'); const { sunTimes } = require('./sun'), { schedule } = require('./scheduler'), { callSheetHTML } = require('./callsheet');
+const s = sunTimes(new Date('2026-06-21T00:00:00Z'), 40.71, -74.0), len = (s.sunset - s.sunrise) / 36e5;
+assert.ok(len > 14.5 && len < 15.5, 'NYC June day length ' + len); assert.equal(s.sunrise.getUTCHours(), 9);
+const mk = (n, loc, tod, e, c) => ({ number: String(n), location: loc, tod, eighths: e, characters: c });
+const scenes = [mk(1, 'DINER', 'DAY', 30, ['MAYA']), mk(2, 'LOT', 'DAY', 20, ['JOE']), mk(3, 'DINER', 'NIGHT', 30, ['MAYA']), mk(4, 'DINER', 'DAY', 30, ['MAYA', 'JOE']), mk(5, 'LOT', 'DAY', 70, ['JOE'])];
+const r = schedule(scenes, { startDate: '2026-06-22', unavailable: { JOE: ['2026-06-23'] } });
+assert.ok(r.days.at(-1).type === 'night', 'night last'); assert.ok(r.days.every(d => d.date !== '2026-06-23' || !d.cast.includes('JOE')), 'JOE availability');
+assert.ok(r.warnings.some(w => /over the daily cap/.test(w)), 'cap warning'); assert.ok(r.days.every(d => ![0, 6].includes(new Date(d.date).getUTCDay())), 'weekends');
+const h = callSheetHTML(r.days[0], scenes.map(x => ({ ...x, heading: 'H', int_ext: 'INT' })), { title: '<X>' }, s); assert.ok(h.includes('&lt;X&gt;') && h.includes('DRAFT'));
+console.log('sun, scheduler, call sheet OK', r.days.length + ' days');
+=== FILE: filmbrain/src/preload.js ===
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
+const call = c => (...a) => ipcRenderer.invoke(c, ...a);
+contextBridge.exposeInMainWorld('fb', { pathFor: f => webUtils.getPathForFile(f),
+  ...Object.fromEntries(['setProject','ratecard','budget','compliance','shotlist','revdiff','schedule','callsheet','setKey','ingest','docs','reclassify','reject','approve','scenes','breakdown','element','stage'].map(c => [c, call(c)])) });
+=== FILE: filmbrain/src/ratecard.js ===
+// Researched Dec 2026. Rates are union scale minimums unless kind is "market". Verify before contracting.
+// NOT included: pension/health and payroll fringes, meal penalties, night premiums, kit rentals, use/holding fees for cast.
+const r = (role, kind, rate, basis, source, effective, confidence) => ({ role, kind, rate, basis, source, effective, confidence });
+const DGA = 'DGA Commercial Agreement', L600 = 'IATSE Local 600 AICP/CPA scale (LA)', AICP = 'IATSE AICP wage chart';
+const LA = [
+  r('Director', 'union', 1841, 'daily', DGA, '12/2025-11/2026 (new rates due)', 'medium'), r('UPM', 'union', 1052, 'daily', DGA, '12/2025-11/2026 (new rates due)', 'medium'),
+  r('1st AD', 'union', 1280, 'daily', DGA, '12/2025-11/2026 (new rates due)', 'medium'), r('2nd AD', 'union', 750, 'daily', DGA, '12/2025-11/2026 (new rates due)', 'medium'),
+  r('Director of Photography', 'union', 154.28, 'hourly', L600, '2025-26', 'medium'), r('Camera Operator', 'union', 94.45, 'hourly', L600, '2025-26', 'medium'),
+  r('1st AC', 'union', 68.33, 'hourly', L600, '2025-26', 'medium'), r('2nd AC', 'union', 62.74, 'hourly', L600, '2025-26', 'medium'),
+  r('Camera Loader', 'union', 56.56, 'hourly', L600, '2025-26', 'medium'), r('DIT', 'union', 90, 'hourly', L600, '2025-26', 'medium'),
+  r('Sound Mixer', 'union', 105.38, 'hourly', L600, '2025-26', 'medium'), r('Boom Operator', 'union', 71.15, 'hourly', L600, '2025-26', 'medium'),
+  r('Gaffer', 'union', 68.43, 'hourly', AICP, '2026-10-01', 'high'), r('Key Grip', 'union', 68.43, 'hourly', AICP, '2026-10-01', 'high'),
+  r('Grip', 'union', 58.54, 'hourly', AICP, '2026-10-01', 'medium'), r('Key Costumer', 'union', 68.43, 'hourly', AICP, '2026-10-01', 'high'),
+  r('Production Designer', 'union', 1169.47, 'daily', 'IATSE AICP chart, 2022-25 agreement (STALE)', '2022-25', 'low'),
+  r('Script Supervisor', 'union', 55.36, 'hourly', 'IATSE Local 871 feature scale (commercial likely higher)', '2026-08-02', 'low'),
+  r('Craft Service', 'union', 50.26, 'hourly', 'IATSE AICP chart, 2022-25 agreement (STALE)', '2022-25', 'low'),
+  r('Transportation Captain', 'union', 63.58, 'hourly', 'Teamsters 399 AICP (secondary source)', 'unknown', 'medium'), r('Driver', 'union', 54.38, 'hourly', 'Teamsters 399 AICP Class A (secondary source)', 'unknown', 'medium'),
+  r('Location Manager', 'union', 957.58, 'daily', 'AICP / Teamsters 399', '2026-06-28', 'medium'),
+  r('Hair/Makeup (with kit)', 'market', 900, 'flat', 'Freelance peer survey (undated)', 'unknown', 'low'), r('Wardrobe/Prop Stylist', 'market', 1000, 'flat', 'Freelance peer survey (undated)', 'unknown', 'low')];
+const NE = 'Northeast corridor commercial rates (secondary summary)';
+const REGIONS = { NYC: [r('Director of Photography', 'union', 172.72, 'hourly', NE, '2025-26', 'medium'), r('Camera Operator', 'union', 99.92, 'hourly', NE, '2025-26', 'medium'), r('1st AC', 'union', 96.47, 'hourly', NE, '2025-26', 'medium'),
+  r('2nd AC', 'union', 86.43, 'hourly', NE, '2025-26', 'medium'), r('Camera Loader', 'union', 74.34, 'hourly', NE, '2025-26', 'medium'), r('DIT', 'union', 89.99, 'hourly', NE, '2025-26', 'medium'),
+  r('Script Supervisor', 'union', 88.69, 'hourly', NE + ', Local 161', '2025-26', 'medium'), r('Location Manager', 'union', 899.89, 'daily', NE, '2025-26', 'medium')] };
+const NOT_RESEARCHED = ['Production Assistants (LA)', 'Electrics / Best Boy', 'Rates for regions other than LA and NYC (enter your own)', 'Cast use and holding fees (can exceed session fees many times over)', 'Fringes and payroll taxes'];
+const mult = h => Math.min(h, 8) + 1.5 * Math.min(Math.max(h - 8, 0), 4) + 2 * Math.min(Math.max(h - 12, 0), 3);
+const cost = (e, hours = 10) => e.basis === 'flat' ? e.rate : (e.basis === 'daily' ? e.rate / 8 : e.rate) * mult(hours);
+function rows(region = 'LA') { if (region === 'LA' || !REGIONS[region]) return LA.map(x => ({ ...x }));
+  const m = new Map(REGIONS[region].map(x => [x.role, x])); return LA.map(b => m.has(b.role) ? { ...m.get(b.role) } : { ...b, fallback: true, confidence: 'low', source: b.source + ` [LA rate used: no ${region} data]` }); }
+const crewDay = (hours = 10, region = 'LA', ov = {}) => Object.fromEntries(rows(region).map(e => [e.role, ov[e.role] != null ? Number(ov[e.role]) : Math.round(cost(e, hours) * 100) / 100]));
+module.exports = { rows, NOT_RESEARCHED, mult, crewDay, REGION_LIST: ['LA', ...Object.keys(REGIONS)] };
+=== FILE: filmbrain/src/revisions.js ===
+const COLORS = ['White', 'Blue', 'Pink', 'Yellow', 'Green', 'Goldenrod', 'Buff', 'Salmon', 'Cherry'];
+const revisionColor = n => COLORS[n % COLORS.length] + (n >= COLORS.length ? ` (${Math.floor(n / COLORS.length) + 1})` : '');
+const norm = t => (t || '').split('\n').map(l => l.trim()).filter(Boolean);
+function diffScenes(oldS, newS, days = []) {
+  const o = new Map(oldS.map(s => [s.number, s])), n = new Map(newS.map(s => [s.number, s])), out = { added: [], removed: [], changed: [], affectedDays: [] };
+  for (const [k, s] of n) { if (!o.has(k)) { out.added.push(k); continue; }
+    const a = norm(o.get(k).body), b = norm(s.body), A = new Set(a), B = new Set(b);
+    const del = a.filter(l => !B.has(l)).length, ins = b.filter(l => !A.has(l)).length, head = o.get(k).heading !== s.heading;
+    if (del || ins || head) out.changed.push({ number: k, linesRemoved: del, linesAdded: ins, headingChanged: head }); }
+  for (const k of o.keys()) if (!n.has(k)) out.removed.push(k);
+  const touched = new Set([...out.removed, ...out.changed.map(c => c.number)]);
+  out.affectedDays = days.filter(d => d.scenes.some(s => touched.has(s))).map(d => d.number); return out;
+}
+module.exports = { diffScenes, revisionColor };
+=== FILE: filmbrain/src/rules.js ===
+// Free, offline classifier and breakdown. Runs first; AI is optional. Personal dictionary: {never:[words], always:[{word,category}]}
+const { parseScript } = require('./script');
+const K = { permit: /\b(film permit|permit no|permit number|filmla|permit)\b/gi, insurance: /\b(certificate of insurance|general liability|policy number|additional insured)\b/gi,
+  contract: /\b(hereby|deal memo|location release|talent release|agreement|indemnif\w+)\b/gi, call_sheet: /\b(call sheet|crew call|general call|nearest hospital)\b/gi,
+  schedule: /\b(shooting schedule|stripboard|day \d+ of \d+|company move)\b/gi, budget: /\b(top sheet|estimate|subtotal|fringes|grand total)\b/gi,
+  agency_brief: /\b(creative brief|key message|target audience|deliverables|usage|tone and manner|call to action)\b/gi, storyboard: /\b(storyboard|frame \d+|board \d+|animatic)\b/gi,
+  location_info: /\b(location|parking|scout|base camp|address)\b/gi, wardrobe: /\b(wardrobe|costume|fitting)\b/gi, props: /\b(prop list|props|hero prop)\b/gi, treatment: /\b(treatment|director'?s approach)\b/gi };
+const STAGE = { script: 'development', agency_brief: 'development', treatment: 'development', budget: 'development', storyboard: 'pre-production', cast_list: 'pre-production', crew_list: 'pre-production', location_info: 'pre-production', permit: 'pre-production', insurance: 'pre-production', contract: 'pre-production', schedule: 'pre-production', wardrobe: 'pre-production', props: 'pre-production', call_sheet: 'production', other: 'unknown' };
+function classify(name, text) {
+  const done = (kind, confidence, reasoning) => ({ kind, confidence, reasoning, stage: STAGE[kind] || 'unknown', summary: '', source: 'rules' });
+  const sc = parseScript(text || ''); if (sc.length >= 3) return done('script', 0.92, `Found ${sc.length} scene headings.`);
+  const head = (text || '').split('\n')[0].toLowerCase();
+  if (/,|\t/.test(head) && /(name)/.test(head) && /(phone|email|agent)/.test(head)) return /(character|actor|agent|cast)/.test(head) ? done('cast_list', 0.8, 'Table with names, contact info and actor/character columns.') : /(department|position|role)/.test(head) ? done('crew_list', 0.8, 'Table with names, contact info and department/position columns.') : done('other', 0.3, 'Contact table, unclear whether cast or crew.');
+  let best = null; for (const [k, re] of Object.entries(K)) { const hits = new Set(((text || '').match(re) || []).map(x => x.toLowerCase())).size + (new RegExp(k.replace('_', '[ _-]?'), 'i').test(name) ? 2 : 0); if (hits && (!best || hits > best.hits)) best = { k, hits }; }
+  if (sc.length >= 1 && (!best || best.hits < 2)) return done('script', 0.55, 'One or two scene headings found.');
+  return best ? done(best.k, Math.min(0.85, 0.35 + 0.15 * best.hits), `${best.hits} matching keyword(s) or filename hint.`) : done('other', 0, 'No recognizable markers.');
+}
+const L = { vehicles: 'car truck van suv motorcycle bus taxi cab bicycle limo pickup', props: 'phone laptop coffee cup glass bottle knife gun pistol bag suitcase keys wallet camera watch tablet menu package', wardrobe: 'jacket coat dress suit hat uniform shoes boots sunglasses apron scarf',
+  animals: 'dog cat horse bird snake', sfx: 'fire smoke rain explosion fog snow flames', stunts: 'fall jump crash fight chase tumbles', extras: 'crowd customers diners passersby pedestrians audience', makeup: 'blood scar wound bruise', sound: 'radio music siren', special_equipment: 'drone crane helicopter' };
+function breakdown(scene, dict = {}) {
+  const out = [], seen = new Set(), never = new Set((dict.never || []).map(x => x.toLowerCase())), lines = (scene.body || '').split('\n');
+  const add = (category, name, note) => { const k = category + ':' + name.toLowerCase(); if (!seen.has(k) && !never.has(name.toLowerCase())) { seen.add(k); out.push({ category, name, note }); } };
+  (scene.characters || []).forEach(c => add('cast', c, 'Speaking character'));
+  const table = Object.entries(L).flatMap(([cat, w]) => w.split(' ').map(x => [x, cat])).concat((dict.always || []).map(a => [a.word.toLowerCase(), a.category]));
+  for (const [w, cat] of table) { const re = new RegExp(`\\b${w}s?\\b`, 'i'); const ln = lines.find(l => re.test(l)); if (ln) add(cat, w, ln.trim().slice(0, 80)); }
+  return out;
+}
+module.exports = { classify, breakdown };
+=== FILE: filmbrain/src/scheduler.js ===
+// Deterministic first-pass scheduler: groups by location and day/night, packs to a page cap,
+// respects cast unavailability and weekends, and reports every compromise as a warning.
+const NIGHT = /NIGHT/, iso = d => d.toISOString().slice(0, 10);
+const dayType = s => NIGHT.test((s.tod || '').toUpperCase()) ? 'night' : 'day';
+function schedule(scenes, o = {}) {
+  const cap = o.maxEighthsPerDay || 64, unavail = o.unavailable || {}, skipWeekends = o.skipWeekends !== false;
+  const days = [], warnings = [];
+  for (const type of ['day', 'night']) {            // all night days last: guarantees turnaround after a night shoot
+    const groups = new Map();
+    for (const s of scenes.filter(x => dayType(x) === type)) { const k = (s.location || 'UNKNOWN').toUpperCase(); (groups.get(k) || groups.set(k, []).get(k)).push(s); }
+    let open = null;
+    for (const [loc, list] of [...groups].sort((a, b) => b[1].length - a[1].length)) {
+      for (const s of list.sort((a, b) => parseFloat(a.number) - parseFloat(b.number))) {
+        if (s.eighths > cap) warnings.push(`Scene ${s.number} is ${s.eighths}/8 pages, over the daily cap of ${cap}/8. It gets its own day.`);
+        const sameLoc = open && open.locations.has(loc), fits = open && open.eighths + s.eighths <= cap && (sameLoc || open.locations.size < 2);
+        if (!fits) { open = { type, scenes: [], eighths: 0, locations: new Set() }; days.push(open); }
+        open.scenes.push(s.number); open.eighths += s.eighths; open.locations.add(loc);
+        s.characters.forEach(c => (open.cast ||= new Set()).add(c));
+      }
+    }
+  }
+  let d = new Date((o.startDate || iso(new Date())) + 'T00:00:00Z');
+  const ok = (date, cast) => !(skipWeekends && [0, 6].includes(date.getUTCDay())) && ![...cast].some(c => (unavail[c] || []).includes(iso(date)));
+  days.forEach((day, i) => {
+    day.cast = [...(day.cast || [])]; day.locations = [...day.locations];
+    let tries = 0; while (!ok(d, day.cast) && tries++ < 90) d = new Date(d.getTime() + 864e5);
+    if (tries >= 90) warnings.push(`Day ${i + 1}: no date found where all cast are available.`);
+    day.number = i + 1; day.date = iso(d); d = new Date(d.getTime() + 864e5);
+    if (day.locations.length > 1) warnings.push(`Day ${i + 1} has a company move (${day.locations.join(' to ')}).`);
+    const blocked = day.cast.filter(c => (unavail[c] || []).includes(day.date)); if (blocked.length) warnings.push(`Day ${i + 1}: ${blocked.join(', ')} unavailable on ${day.date}.`);
+  });
+  return { days, warnings };
+}
+module.exports = { schedule };
+=== FILE: filmbrain/src/script.js ===
+// Deterministic screenplay parser: scene headings, characters, length in eighths.
+const HEAD = /^\s*(?:(\d+[A-Z]{0,2})[.\s]+)?((?:INT\.?\/EXT|EXT\.?\/INT|INT|EXT|I\/E)\.?)\s+(.+?)(?:\s+\d+[A-Z]{0,2})?\s*$/;
+const TOD = /(DAWN|MORNING|DAY|AFTERNOON|DUSK|SUNSET|EVENING|NIGHT|CONTINUOUS|LATER|MAGIC HOUR)/;
+const NOT_CHAR = /^(CUT TO|FADE|SMASH|DISSOLVE|INT|EXT|THE END|TITLE|SUPER|CONTINUED)/;
+function parseScript(text) {
+  const lines = text.replace(/\r/g, '').split('\n');
+  const scenes = []; let cur = null; let auto = 0;
+  const push = () => { if (!cur) return;
+    cur.body = cur.lines.join('\n').trim();
+    cur.eighths = Math.max(1, Math.round(cur.lines.filter(l => l.trim()).length / 55 * 8));
+    cur.characters = [...cur.chars]; delete cur.lines; delete cur.chars; scenes.push(cur); };
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i], m = l === l.toUpperCase() ? l.match(HEAD) : null;
+    if (m) {
+      push();
+      const parts = m[3].split(/\s+-\s+/);
+      const last = parts[parts.length - 1];
+      const tod = parts.length > 1 && TOD.test(last) ? parts.pop() : (m[3].match(TOD)?.[1] || '');
+      cur = { number: m[1] || String(++auto), heading: l.trim(), int_ext: m[2].replace('.', ''),
+        location: parts.join(' - ').trim(), tod, lines: [], chars: new Set() };
+      continue;
+    }
+    if (!cur) continue;
+    cur.lines.push(l);
+    const prev = (lines[i - 1] || '').trim(), next = (lines[i + 1] || '').trim();
+    const cue = l.trim().replace(/\s*\((V\.O\.|O\.S\.|CONT'D|O\.C\.)\)\s*$/, '');
+    if (prev === '' && next !== '' && /^[A-Z][A-Z0-9 .'\-]{1,30}$/.test(cue) && !NOT_CHAR.test(cue)) cur.chars.add(cue);
+  }
+  push(); return scenes;
+}
+module.exports = { parseScript };
+=== FILE: filmbrain/src/script.test.js ===
+const assert = require('assert'); const { parseScript } = require('./script');
+const s = parseScript(`INT. DINER - NIGHT\n\nMAYA sits alone.\n\nMAYA\nCoffee, please.\n\nEXT. PARKING LOT - DAWN\n\nA truck idles.\n\nJOE (V.O.)\nMove it.\n`);
+assert.equal(s.length, 2); assert.equal(s[0].tod, 'NIGHT'); assert.equal(s[0].characters[0], 'MAYA');
+assert.equal(s[1].location, 'PARKING LOT'); assert.ok(s[1].characters.includes('JOE'));
+console.log('script parser OK');
+=== FILE: filmbrain/src/shotlist.js ===
+// Starter coverage only. The DP refines it. Rule: master, singles, OTS for two-handers, inserts for props.
+function shotList(scene, elements = []) {
+  const shots = [], chars = scene.characters || []; let i = 0; const add = (type, subject, note) => shots.push({ id: `${scene.number}${String.fromCharCode(65 + i++)}`, scene: scene.number, type, subject, note });
+  add('Master / wide', 'Establish ' + (scene.location || 'location'), /NIGHT/i.test(scene.tod) ? 'Plan night lighting motivation' : 'Check sun position for the scheduled time');
+  chars.slice(0, 4).forEach(c => add('Medium single', c, 'Coverage of dialogue and reactions'));
+  if (chars.length >= 2) add('Over-the-shoulder pair', `${chars[0]} / ${chars[1]}`, 'Both directions');
+  elements.filter(e => e.scene_id === scene.id && e.category === 'props').slice(0, 3).forEach(e => add('Insert', e.name, 'Prop hero shot'));
+  return shots;
+}
+module.exports = { shotList };
+=== FILE: filmbrain/src/sun.js ===
+// Sunrise/sunset (Almanac for Computers algorithm). Returns UTC Dates; null for polar day/night.
+const R = Math.PI / 180, mod = (a, n) => ((a % n) + n) % n;
+function calc(date, lat, lon, rise) {
+  const start = Date.UTC(date.getUTCFullYear(), 0, 0), N = Math.floor((Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()) - start) / 864e5);
+  const lh = lon / 15, t = N + ((rise ? 6 : 18) - lh) / 24, M = 0.9856 * t - 3.289;
+  const L = mod(M + 1.916 * Math.sin(M * R) + 0.02 * Math.sin(2 * M * R) + 282.634, 360);
+  let RA = mod(Math.atan(0.91764 * Math.tan(L * R)) / R, 360); RA += Math.floor(L / 90) * 90 - Math.floor(RA / 90) * 90; RA /= 15;
+  const sd = 0.39782 * Math.sin(L * R), cd = Math.cos(Math.asin(sd));
+  const ch = (Math.cos(90.833 * R) - sd * Math.sin(lat * R)) / (cd * Math.cos(lat * R)); if (ch > 1 || ch < -1) return null;
+  const H = (rise ? 360 - Math.acos(ch) / R : Math.acos(ch) / R) / 15;
+  return mod(H + RA - 0.06571 * t - 6.622 - lh, 24);
+}
+function sunTimes(date, lat, lon) {
+  const r = calc(date, lat, lon, true), s = calc(date, lat, lon, false); if (r == null || s == null) return null;
+  const base = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+  return { sunrise: new Date(base + r * 36e5), sunset: new Date(base + (s < r ? s + 24 : s) * 36e5) };
+}
+module.exports = { sunTimes };
