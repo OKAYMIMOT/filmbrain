@@ -1,0 +1,237 @@
+FILMBRAIN OKF v0.2 KNOWLEDGE BUNDLE
+To unpack: run in C:/Users/miles/filmbrain or an empty folder with Node.js 18+
+
+=== FILE: filmbrain/knowledge\app\index.md ===
+---
+type: Directory Index
+title: App & UI
+description: Electron main process, IPC handlers, and vanilla HTML renderer for FilmBrain.
+generated:
+  by: antigravity/gemini-4-hydrogen
+  at: 2026-12-04T22:00:00Z
+---
+
+# App & UI
+
+* [Renderer and IPC Architecture](/app/renderer_and_ipc.md): Single-page vanilla HTML UI, Electron main process, and the human-in-the-loop approval workflow.
+=== FILE: filmbrain/knowledge\app\renderer_and_ipc.md ===
+---
+type: Architecture Component
+title: Renderer and IPC Architecture
+description: Single-page vanilla HTML UI, Electron main process, and the human-in-the-loop approval workflow.
+resource: renderer/index.html
+tags: [electron, ipc, ui, workflow]
+status: draft
+generated:
+  by: antigravity/gemini-4-hydrogen
+  at: 2026-12-04T22:00:00Z
+---
+
+# Renderer and IPC Architecture
+
+## Stack & Design Choice
+* **Electron + Plain JavaScript + Vanilla HTML** (`renderer/index.html`) instead of React/TypeScript to avoid a build step.
+* **Human-in-the-Loop Rule**: AI proposes, the human approves. Nothing is written to the project until explicitly approved; money, contracts, safety, and cast/crew communications always require a human click.
+
+## UI Tabs (`renderer/index.html`)
+1. **Inbox**: Drag-and-drop any shoot document (`pdf`, `docx`, `xlsx`, `csv`, `txt`, `eml`). Displays classified type, stage, confidence, summary, and reasoning. Users can reclassify, approve (which parses scripts into scenes), or reject.
+2. **Scenes**: Triggers free local rules breakdown (`Break down scenes (free rules)`) or optional AI (`Improve with AI`). Users accept or remove proposed scene elements.
+3. **Schedule**: Inputs start date, max pages/day, lat/lon, and cast unavailability. Builds shoot days with warnings and exports draft call sheet PDFs via Electron `printToPDF`.
+4. **Reports**: Generates budget estimates, compliance checklists, shot lists, and rate cards.
+5. **Stage**: Production stage dashboard (required-document lists are currently placeholders).
+6. **Settings**: Region, 10/12-hour day length, rate overrides, personal dictionary, and optional Claude API key.
+
+## Main Process (`src/main.js`)
+* Hosts all Electron IPC handlers (`fb.*` bridge) and project settings.
+* **Known Issue**: Claude API key is currently stored in plain text in SQLite settings; needs migration to Electron `safeStorage`.
+=== FILE: filmbrain/knowledge\backend\database_and_ingestion.md ===
+---
+type: Architecture Component
+title: Database, Ingestion & Classification
+description: SQLite schema, multi-format document parsing, free local rules, optional Claude AI, and screenplay parser.
+resource: src/db.js
+tags: [sqlite, ingestion, rules, ai, screenplay]
+status: draft
+generated:
+  by: antigravity/gemini-4-hydrogen
+  at: 2026-12-04T22:00:00Z
+---
+
+# Database, Ingestion & Classification
+
+## Local SQLite Source of Truth (`src/db.js`)
+* Uses `better-sqlite3` (requires `npm run rebuild` for Electron).
+* Core tables: `settings`, `documents`, `scenes`, `elements`, `history`, plus `shoot_days` (created lazily).
+* **Known Bug**: `loadScenes()` returns scenes across all approved script documents, causing duplicates when a revised script is approved. Approving a revised script must supersede or replace the older version.
+
+## Document Ingestion (`src/ingest.js`)
+* Parses `pdf` (`pdf-parse`), `docx` (`mammoth`), `xlsx`/`csv` (`xlsx`), `txt`, and `eml`.
+* Hashes file contents to prevent duplicate imports.
+* Images are accepted but not analyzed; scanned PDFs have no OCR.
+
+## Rules-First Classification & Breakdown (`src/rules.js` & `src/ai.js`)
+* **Token-Saving Rule**: Free local rules always run first. AI (`src/ai.js` via `fetch` to Claude `claude-sonnet-5-5`) is strictly optional and only used when the user clicks "Improve with AI" or when rules are unsure and an API key exists.
+* `src/rules.js` classifies documents via scene headings, column headers, and keywords, and breaks down scenes using keyword lists and a personal dictionary (never-tag / always-tag words).
+* `src/ai.js` exports `STAGES` and provides optional Claude classification and scene breakdown.
+
+## Deterministic Screenplay Parser (`src/script.js`)
+* Parses approved scripts into scenes, extracting `int_ext`, `location`, `tod` (time of day), `characters`, and length in `eighths` of a page.
+=== FILE: filmbrain/knowledge\backend\index.md ===
+---
+type: Directory Index
+title: Backend & Engines
+description: Local SQLite database, document ingestion, rules-first classification, and production planning engines.
+generated:
+  by: antigravity/gemini-4-hydrogen
+  at: 2026-12-04T22:00:00Z
+---
+
+# Backend & Engines
+
+* [Database, Ingestion & Classification](/backend/database_and_ingestion.md): SQLite schema, multi-format document parsing, free local rules, optional Claude AI, and screenplay parser.
+* [Planning, Rates & Compliance](/backend/planning_and_rates.md): First-pass scheduler, call sheets, budget estimator, union/freelance rate cards, compliance rules, shot lists, and revision diffs.
+=== FILE: filmbrain/knowledge\backend\planning_and_rates.md ===
+---
+type: Architecture Component
+title: Planning, Rates & Compliance
+description: First-pass scheduler, call sheets, budget estimator, union/freelance rate cards, compliance rules, shot lists, and revision diffs.
+resource: src/scheduler.js
+tags: [scheduler, budget, ratecard, callsheet, compliance, revisions]
+status: draft
+generated:
+  by: antigravity/gemini-4-hydrogen
+  at: 2026-12-04T22:00:00Z
+---
+
+# Planning, Rates & Compliance
+
+## First-Pass Scheduler (`src/scheduler.js` & `src/sun.js`)
+* Heuristic scheduler: groups by location, separates day and night, caps pages per day, skips weekends, moves days around cast unavailability, places night days last, and emits warnings.
+* `src/sun.js` computes sunrise and sunset by date and lat/lon.
+* **Limitations**: No meal breaks, turnaround math, child-labor hours, daylight windows, or company-move time. Python/OR-Tools solver is planned later.
+
+## Call Sheets (`src/callsheet.js`)
+* Generates draft call sheet HTML; PDF export runs in `src/main.js` via Electron `printToPDF`.
+* **Limitations**: Address and hospital currently show `"TO CONFIRM"`, per-person call times use a fixed 60-minute offset, and weather (Open-Meteo) is not yet wired.
+
+## Budget & Rate Card (`src/budget.js` & `src/ratecard.js`)
+* `src/budget.js` estimates from schedule and breakdown with a 10% contingency and supports what-if scene cuts. Currently counts one of each rate-card role per day plus a rough meal headcount.
+* `src/ratecard.js` models **Los Angeles** (default) and partial **NYC** rates using 8h straight time, 1.5x for hours 9–12, and 2x after (10h day = 11 hour-equivalents; 12h day = 14). Supports per-role overrides.
+* **Rate Provenance**:
+  * Strongest: Gaffer, key grip, grip, key costumer (IATSE AICP chart, effective 2026-10-01).
+  * Expired/Stale: DGA commercial rates (expired 2026-11-30), Production Designer & Craft Service (2022-25), SAG-AFTRA principal session fee ($855.20, pre-2026-04-01; use/holding fees not modeled).
+  * Secondary/Low Confidence: Camera/sound (cmsproductions.com), Teamsters 399, Location Manager, Hair/Makeup, Wardrobe Stylist.
+
+## Compliance, Shot Lists & Revisions
+* `src/compliance.js`: Keyword rules raising a permit, safety, and paperwork checklist (drafts for human verification, not legal advice).
+* `src/shotlist.js`: Starter coverage generator (master, singles, over-the-shoulder, prop inserts).
+* `src/revisions.js`: Scene diff between script versions, affected shoot days, and revision color (IPC handler exists; UI not yet built).
+=== FILE: filmbrain/knowledge\index.md ===
+---
+okf_version: "0.2"
+type: Knowledge Bundle
+title: FilmBrain Knowledge Base
+description: Architectural, domain, and handoff documentation for the FilmBrain commercial film production desktop app.
+generated:
+  by: antigravity/gemini-4-hydrogen
+  at: 2026-12-04T22:00:00Z
+---
+
+# FilmBrain Knowledge Base
+
+**FilmBrain** is a local-first Electron desktop application for commercial film production planning (breakdowns, schedules, call sheets, shot lists, budgets, compliance, and script revisions).
+
+## Directory Manifest
+
+* [Chronological Log](/log.md): Session history, architectural decisions, and handoff milestones.
+* [App & UI](/app/index.md): Electron main process, IPC handlers, and vanilla HTML renderer.
+* [Backend & Engines](/backend/index.md): SQLite schema, document ingestion, rules/AI classification, scheduling, budgeting, and rate cards.
+* [Playbooks & Roadmap](/playbooks/index.md): Setup instructions, known issues, and prioritized next steps.
+=== FILE: filmbrain/knowledge\log.md ===
+---
+type: Chronological Log
+title: FilmBrain Development Log
+description: Reverse-chronological log of architecture, schema, and session changes for FilmBrain.
+generated:
+  by: antigravity/gemini-4-hydrogen
+  at: 2026-12-04T22:00:00Z
+---
+
+# FilmBrain Development Log
+
+## 2026-12-04 - Project Handoff & OKF v0.2 Initialization
+* **Accomplished**:
+  * Cloned `OKAYMIMOT/filmbrain` containing `FilmBrain_Handoff.md` and `filmbrain_source.txt`.
+  * Initialized the OKF v0.2 `knowledge/` bundle (`index.md`, `log.md`, `app/`, `backend/`, `playbooks/`).
+  * Registered `filmbrain` in the master workspace portfolio catalog (`~/knowledge/index.md`).
+* **Current State**:
+  * Source code is bundled in `filmbrain_source.txt` (Electron + plain JS + vanilla HTML + `better-sqlite3`).
+  * Pure modules have unit tests (`npm test`), but the Electron app has not yet been launched (`npm install && npm run rebuild && npm start`).
+* **Next Steps**:
+  1. Unpack `filmbrain_source.txt`, run `npm install && npm run rebuild && npm test && npm start`, and verify the Electron app boots.
+  2. Fix duplicate scenes bug when approving revised scripts (`loadScenes()`).
+  3. Move Claude API key from plain-text SQLite settings to Electron `safeStorage`.
+=== FILE: filmbrain/knowledge\playbooks\handoff_and_roadmap.md ===
+---
+type: Playbook
+title: Handoff, Setup & Roadmap
+description: Unpacking the source bundle, running tests, known issues to fix first, and the 12-step roadmap.
+resource: FilmBrain_Handoff.md
+tags: [setup, roadmap, handoff, testing]
+status: draft
+generated:
+  by: antigravity/gemini-4-hydrogen
+  at: 2026-12-04T22:00:00Z
+---
+
+# Handoff, Setup & Roadmap
+
+## Setup & Running
+If starting from `filmbrain_source.txt`, unpack it with Node.js 18+:
+```powershell
+node -e "const fs=require('fs'),p=require('path');const parts=fs.readFileSync('filmbrain_source.txt','utf8').split(/^=== FILE: (.+) ===\n/m);for(let i=1;i<parts.length;i+=2){fs.mkdirSync(p.dirname(parts[i]),{recursive:true});fs.writeFileSync(parts[i],parts[i+1])}"
+```
+Then install, rebuild native SQLite bindings for Electron, test, and start:
+```powershell
+cd filmbrain
+npm install
+npm run rebuild
+npm test
+npm start
+```
+
+## Immediate Priorities (Fix First)
+1. **Launch & Debug**: The Electron app has never been launched; run it on a real script and fix any wiring bugs.
+2. **Duplicate Scenes Bug**: Update `loadScenes()` / script approval so revised scripts supersede older versions.
+3. **API Key Security**: Move Claude API key from plain-text SQLite settings to Electron `safeStorage`.
+
+## Agreed Decisions & Open Questions
+* **Decided**: Open-Meteo for weather (free, no key); Final Draft `.fdx` import first; CSV export for payroll/e-sign; PDFs for agency review.
+* **Open**: Storyboard image generation provider (Flux via fal/Replicate vs. local GPU) and maps/hospital lookup (Google Maps vs. OpenStreetMap with mandatory human confirmation).
+
+## 12-Step Roadmap (Summary)
+1. Run/debug app + fix script version replacement.
+2. Edit controls (click-to-edit, undo/history, dictionary UI, locks).
+3. Call sheet completion (address, hospital, Open-Meteo weather, per-person call times).
+4. Better scheduling (meals, turnaround, daylight, cover sets, OR-Tools).
+5. Revision UI + affected-department notifications.
+6. Shot lists & storyboards (image provider, reference consistency, animatics).
+7. Budget depth (crew sizes, fringes, cast use/holding fees, refreshable rate-card data packs).
+8. Compliance depth (permits, COI tracking, deal memos).
+9. Operations (crew DB, equipment, catering, daily production reports).
+10. Import/export (`.fdx`, Movie Magic, CSV, PDF).
+11. Optional approval-gated natural-language assistant & risk engine.
+12. Later: agency review portal, multi-user/cloud sync, app signing, React/TS upgrade, OCR.
+=== FILE: filmbrain/knowledge\playbooks\index.md ===
+---
+type: Directory Index
+title: Playbooks & Roadmap
+description: Setup instructions, known issues, and prioritized next steps for FilmBrain.
+generated:
+  by: antigravity/gemini-4-hydrogen
+  at: 2026-12-04T22:00:00Z
+---
+
+# Playbooks & Roadmap
+
+* [Handoff, Setup & Roadmap](/playbooks/handoff_and_roadmap.md): Unpacking the source bundle, running tests, known issues to fix first, and the 12-step roadmap.
