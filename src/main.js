@@ -1,5 +1,6 @@
-const { app, BrowserWindow, ipcMain, safeStorage } = require('electron'); const path = require('path');
+const { app, BrowserWindow, ipcMain, safeStorage, shell } = require('electron'); const path = require('path');
 const open = require('./db'), ai = require('./ai'), rules = require('./rules'), { ingest } = require('./ingest'), { parseScript } = require('./script');
+const google = require('./google');
 const hybrid = { classify: async (k, n, t) => { const r = rules.classify(n, t); if (!k || r.confidence >= 0.8) return r; try { return await ai.classify(k, n, t); } catch { return r; } } };
 let db; const key = () => {
   if (process.env.ANTHROPIC_API_KEY) return process.env.ANTHROPIC_API_KEY;
@@ -20,6 +21,38 @@ const wrap = fn => async (_e, ...a) => { try { return { ok: true, data: await fn
 ipcMain.handle('setKey', wrap(k => {
   const val = k && safeStorage.isEncryptionAvailable() ? 'enc:' + safeStorage.encryptString(k).toString('base64') : k;
   return db.prepare("INSERT OR REPLACE INTO settings VALUES('api_key',?)").run(val) && true;
+}));
+// Desktop OAuth clients are public identifiers; never put a client secret in this app.
+const googleClientId = () => process.env.FILMBRAIN_GOOGLE_CLIENT_ID || '820418244904-f7lqu117engjl9cjnspo8vqda2c4a92r.apps.googleusercontent.com';
+const saveGoogleAuth = auth => {
+  if (!safeStorage.isEncryptionAvailable()) throw new Error('Secure token storage is unavailable on this device.');
+  db.prepare("INSERT OR REPLACE INTO settings VALUES('google_auth',?)").run('enc:' + safeStorage.encryptString(JSON.stringify(auth)).toString('base64'));
+};
+const readGoogleAuth = () => {
+  const v = db.prepare("SELECT value FROM settings WHERE key='google_auth'").get()?.value;
+  if (!v) return null;
+  if (!v.startsWith('enc:') || !safeStorage.isEncryptionAvailable()) throw new Error('Saved Google sign-in cannot be securely read on this device. Reconnect Google Sheets.');
+  return JSON.parse(safeStorage.decryptString(Buffer.from(v.slice(4),'base64')));
+};
+ipcMain.handle('googleStatus', wrap(() => ({ connected:!!readGoogleAuth(), configured:!!googleClientId() })));
+ipcMain.handle('googleConnect', wrap(async () => {
+  const auth = await google.connect(googleClientId(), url => shell.openExternal(url));
+  if (!auth.refresh_token) throw new Error('Google did not return an offline refresh token. Disconnect FilmBrain in your Google Account settings, then connect again.');
+  saveGoogleAuth({ ...auth, expires_at:Date.now() + auth.expires_in * 1000 });
+  return { connected:true };
+}));
+ipcMain.handle('googleDisconnect', wrap(async () => {
+  const auth = readGoogleAuth();
+  if (auth?.refresh_token) await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(auth.refresh_token)}`, {method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'}}).catch(()=>{});
+  db.prepare("DELETE FROM settings WHERE key='google_auth'").run(); db.prepare("DELETE FROM settings WHERE key='google_sheet_id'").run(); return true;
+}));
+ipcMain.handle('googleWriteSchedule', wrap(async days => {
+  const auth = readGoogleAuth(); if (!auth) throw new Error('Connect Google Sheets first.');
+  const currentId = db.prepare("SELECT value FROM settings WHERE key='google_sheet_id'").get()?.value;
+  const result = await google.writeSchedule(auth, googleClientId(), currentId, days);
+  saveGoogleAuth(result.auth);
+  db.prepare("INSERT OR REPLACE INTO settings VALUES('google_sheet_id',?)").run(result.spreadsheetId);
+  await shell.openExternal(result.url); return { url:result.url };
 }));
 ipcMain.handle('ingest', wrap(async files => { const out = []; for (const f of files) { try { out.push({ file: f, ...await ingest(db, key(), f, hybrid) }); } catch (e) { out.push({ file: f, error: e.message }); } } return out; }));
 ipcMain.handle('docs', wrap(() => db.prepare('SELECT id,name,kind,stage,confidence,reasoning,summary,status,created FROM documents ORDER BY id DESC').all()));
