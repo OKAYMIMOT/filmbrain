@@ -1,0 +1,4 @@
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
+const call = c => (...a) => ipcRenderer.invoke(c, ...a);
+contextBridge.exposeInMainWorld('fb', { pathFor: f => webUtils.getPathForFile(f),
+  ...Object.fromEntries(['setProject','ratecard','budget','compliance','shotlist','revdiff','schedule','callsheet','previewNotes','applyNotes','risks','setKey','ingest','docs','reclassify','reject','approve','scenes','breakdown','element','addElement','getDict','setDict','stage'].map(c => [c, call(c)])) });

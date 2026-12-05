@@ -1,0 +1,10 @@
+const assert = require('assert'); const { sunTimes } = require('./sun'), { schedule } = require('./scheduler'), { callSheetHTML } = require('./callsheet');
+const s = sunTimes(new Date('2026-06-21T00:00:00Z'), 40.71, -74.0), len = (s.sunset - s.sunrise) / 36e5;
+assert.ok(len > 14.5 && len < 15.5, 'NYC June day length ' + len); assert.equal(s.sunrise.getUTCHours(), 9);
+const mk = (n, loc, tod, e, c) => ({ number: String(n), location: loc, tod, eighths: e, characters: c });
+const scenes = [mk(1, 'DINER', 'DAY', 30, ['MAYA']), mk(2, 'LOT', 'DAY', 20, ['JOE']), mk(3, 'DINER', 'NIGHT', 30, ['MAYA']), mk(4, 'DINER', 'DAY', 30, ['MAYA', 'JOE']), mk(5, 'LOT', 'DAY', 70, ['JOE'])];
+const r = schedule(scenes, { startDate: '2026-06-22', unavailable: { JOE: ['2026-06-23'] } });
+assert.ok(r.days.at(-1).type === 'night', 'night last'); assert.ok(r.days.every(d => d.date !== '2026-06-23' || !d.cast.includes('JOE')), 'JOE availability');
+assert.ok(r.warnings.some(w => /over the daily cap/.test(w)), 'cap warning'); assert.ok(r.days.every(d => ![0, 6].includes(new Date(d.date).getUTCDay())), 'weekends');
+const h = callSheetHTML(r.days[0], scenes.map(x => ({ ...x, heading: 'H', int_ext: 'INT' })), { title: '<X>' }, s); assert.ok(h.includes('&lt;X&gt;') && h.includes('DRAFT'));
+console.log('sun, scheduler, call sheet OK', r.days.length + ' days');

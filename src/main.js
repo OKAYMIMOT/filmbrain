@@ -1,0 +1,116 @@
+const { app, BrowserWindow, ipcMain, safeStorage } = require('electron'); const path = require('path');
+const open = require('./db'), ai = require('./ai'), rules = require('./rules'), { ingest } = require('./ingest'), { parseScript } = require('./script');
+const hybrid = { classify: async (k, n, t) => { const r = rules.classify(n, t); if (!k || r.confidence >= 0.8) return r; try { return await ai.classify(k, n, t); } catch { return r; } } };
+let db; const key = () => {
+  if (process.env.ANTHROPIC_API_KEY) return process.env.ANTHROPIC_API_KEY;
+  const v = db.prepare("SELECT value FROM settings WHERE key='api_key'").get()?.value;
+  if (!v) return undefined;
+  if (v.startsWith('enc:') && safeStorage.isEncryptionAvailable()) return safeStorage.decryptString(Buffer.from(v.slice(4), 'base64'));
+  return v;
+};
+const STAGES = ['development', 'pre-production', 'production', 'wrap'];
+const REQUIRED = { development: ['script', 'agency_brief'], 'pre-production': ['storyboard', 'cast_list', 'location_info', 'permit', 'insurance', 'schedule'], production: ['call_sheet'], wrap: [] };
+
+app.whenReady().then(async () => {
+  db = await open(path.join(app.getPath('userData'), 'project.db'));
+  const win = new BrowserWindow({ width: 1280, height: 820, webPreferences: { preload: path.join(__dirname, 'preload.js') } });
+  win.loadFile(path.join(__dirname, '../renderer/index.html'));
+});
+const wrap = fn => async (_e, ...a) => { try { return { ok: true, data: await fn(...a) }; } catch (e) { return { ok: false, error: e.message }; } };
+ipcMain.handle('setKey', wrap(k => {
+  const val = k && safeStorage.isEncryptionAvailable() ? 'enc:' + safeStorage.encryptString(k).toString('base64') : k;
+  return db.prepare("INSERT OR REPLACE INTO settings VALUES('api_key',?)").run(val) && true;
+}));
+ipcMain.handle('ingest', wrap(async files => { const out = []; for (const f of files) { try { out.push({ file: f, ...await ingest(db, key(), f, hybrid) }); } catch (e) { out.push({ file: f, error: e.message }); } } return out; }));
+ipcMain.handle('docs', wrap(() => db.prepare('SELECT id,name,kind,stage,confidence,reasoning,summary,status,created FROM documents ORDER BY id DESC').all()));
+ipcMain.handle('reclassify', wrap((id, kind) => db.prepare("UPDATE documents SET kind=?, confidence=1, reasoning='Set by you.' WHERE id=?").run(kind, id) && true));
+ipcMain.handle('reject', wrap(id => db.prepare("UPDATE documents SET status='rejected' WHERE id=?").run(id) && true));
+// Approving a script parses it into scenes (deterministic), then proposes elements via AI.
+ipcMain.handle('approve', wrap(async id => {
+  const d = db.prepare('SELECT * FROM documents WHERE id=?').get(id);
+  if (d.kind === 'script') {
+    const scenes = parseScript(d.text); if (!scenes.length) throw new Error('No scene headings found (expected INT./EXT. lines).');
+    db.prepare("UPDATE documents SET status='superseded' WHERE kind='script' AND status='approved' AND id!=?").run(id);
+    const ins = db.prepare('INSERT INTO scenes(doc_id,number,heading,int_ext,location,tod,body,characters,eighths) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(doc_id,number) DO UPDATE SET body=excluded.body, heading=excluded.heading, version=version+1');
+    db.transaction(() => scenes.forEach(s => ins.run(id, s.number, s.heading, s.int_ext, s.location, s.tod, s.body, JSON.stringify(s.characters), s.eighths)))();
+  }
+  db.prepare("UPDATE documents SET status='approved' WHERE id=?").run(id);
+  db.prepare('INSERT INTO history(action,detail) VALUES(?,?)').run('approve', `${d.name} (${d.kind})`); return true; }));
+ipcMain.handle('scenes', wrap(() => db.prepare("SELECT * FROM scenes WHERE doc_id IN (SELECT id FROM documents WHERE kind='script' AND status='approved') ORDER BY CAST(number AS INTEGER), number").all().map(s => ({ ...s, characters: JSON.parse(s.characters || '[]'), elements: db.prepare('SELECT * FROM elements WHERE scene_id=?').all(s.id) }))));
+const setting = (k, d) => { const v = db.prepare('SELECT value FROM settings WHERE key=?').get(k)?.value; return v == null ? d : JSON.parse(v); };
+ipcMain.handle('breakdown', wrap(async mode => {
+  const todo = mode === 'ai' ? db.prepare('SELECT * FROM scenes').all() : db.prepare('SELECT * FROM scenes WHERE id NOT IN (SELECT scene_id FROM elements)').all(); let n = 0;
+  for (let i = 0; i < todo.length; i += 3) await Promise.all(todo.slice(i, i + 3).map(async s => {
+    let els = mode === 'ai' ? await ai.breakdownScene(key(), s) : rules.breakdown({ ...s, characters: JSON.parse(s.characters || '[]') }, setting('dict', {}));
+    const have = new Set(db.prepare('SELECT category||":"||lower(name) k FROM elements WHERE scene_id=?').all(s.id).map(x => x.k)); els = els.filter(e => !have.has(e.category + ':' + String(e.name).toLowerCase()));
+    const ins = db.prepare('INSERT INTO elements(scene_id,category,name,note,source_doc) VALUES(?,?,?,?,?)');
+    db.transaction(() => els.forEach(e => ins.run(s.id, e.category, e.name, e.note, s.doc_id)))(); n++; }));
+  return n; }));
+ipcMain.handle('element', wrap((id, status) => status === 'deleted' ? db.prepare('DELETE FROM elements WHERE id=?').run(id) && true : db.prepare('UPDATE elements SET status=? WHERE id=?').run(status, id) && true));
+ipcMain.handle('addElement', wrap((sceneId, category, name) => db.prepare("INSERT INTO elements(scene_id,category,name,note,status) VALUES(?,?,?,'Added by AD','approved')").run(sceneId, category || 'props', name).lastInsertRowid));
+ipcMain.handle('getDict', wrap(() => setting('dict', { always: [], never: [] })));
+ipcMain.handle('setDict', wrap(dict => db.prepare("INSERT OR REPLACE INTO settings VALUES('dict',?)").run(JSON.stringify(dict)) && true));
+ipcMain.handle('stage', wrap(() => {
+  const have = new Set(db.prepare("SELECT kind FROM documents WHERE status='approved'").all().map(r => r.kind));
+  const rows = STAGES.map(s => ({ stage: s, required: REQUIRED[s].map(k => ({ kind: k, have: have.has(k) })) }));
+  const current = rows.find(r => r.required.some(x => !x.have))?.stage || 'wrap'; return { current, rows }; }));
+
+// ---- Phase 2/3: scheduling and call sheets ----
+const { schedule } = require('./scheduler'), { sunTimes } = require('./sun'), { callSheetHTML } = require('./callsheet'), { fetchWeather } = require('./weather'), { estimateDayTiming } = require('./grading');
+const fs = require('fs');
+const db_ready = () => db.exec("CREATE TABLE IF NOT EXISTS shoot_days(id INTEGER PRIMARY KEY, number INTEGER, date TEXT, json TEXT)");
+const loadScenes = () => db.prepare("SELECT * FROM scenes WHERE doc_id IN (SELECT id FROM documents WHERE kind='script' AND status='approved') ORDER BY CAST(number AS INTEGER), number").all().map(s => ({ ...s, characters: JSON.parse(s.characters || '[]') }));
+ipcMain.handle('schedule', wrap(o => { db_ready(); const sc = loadScenes(); if (!sc.length) throw new Error('No scenes yet. Approve a script first.');
+  const r = schedule(sc, o), els = elsByScene(), scMap = new Map(sc.map(s => [String(s.number), s]));
+  r.days.forEach(d => { d.timing = estimateDayTiming(d.scenes.map(n => scMap.get(String(n))).filter(Boolean), els); });
+  db.exec('DELETE FROM shoot_days'); const ins = db.prepare('INSERT INTO shoot_days(number,date,json) VALUES(?,?,?)');
+  db.transaction(() => r.days.forEach(d => ins.run(d.number, d.date, JSON.stringify(d))))();
+  db.prepare('INSERT INTO history(action,detail) VALUES(?,?)').run('schedule', `${r.days.length} days, ${r.warnings.length} warnings`); return r; }));
+ipcMain.handle('callsheet', wrap(async (num, info) => { db_ready(); const row = db.prepare('SELECT json FROM shoot_days WHERE number=?').get(num); if (!row) throw new Error('Day not found.');
+  const day = JSON.parse(row.json), sun = (info.lat != null && info.lon != null) ? sunTimes(new Date(day.date + 'T00:00:00Z'), info.lat, info.lon) : null;
+  const weather = await fetchWeather(day.date, info.lat, info.lon);
+  const html = callSheetHTML(day, loadScenes(), { ...info, weather }, sun), w = new BrowserWindow({ show: false });
+  await w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)); const pdf = await w.webContents.printToPDF({ pageSize: 'Letter' }); w.destroy();
+  const out = path.join(app.getPath('documents'), `CallSheet_Day${num}_${day.date}.pdf`); fs.writeFileSync(out, pdf); return out; }));
+
+// ---- Phases 4-7 (no-plugin parts): budget, compliance, revisions, shot lists ----
+const proj = () => ({ hours: setting('hours', 10), region: setting('region', 'LA'), overrides: setting('overrides', {}) });
+const { estimate, whatIfCut } = require('./budget'), { checklist } = require('./compliance'), { diffScenes, revisionColor } = require('./revisions'), { shotList } = require('./shotlist');
+const loadDays = () => { db_ready(); return db.prepare('SELECT json FROM shoot_days ORDER BY number').all().map(r => JSON.parse(r.json)); };
+const elsByScene = () => { const m = {}; for (const e of db.prepare("SELECT e.*, s.number sn FROM elements e JOIN scenes s ON s.id=e.scene_id WHERE e.status!='rejected'").all()) (m[e.sn] ||= []).push(e); return m; };
+ipcMain.handle('budget', wrap((cut, crewScale = 1) => { const d = loadDays(); if (!d.length) throw new Error('Build a schedule first.'); const e = elsByScene(), p = { ...proj(), crewScale: Number(crewScale) || 1 }; return { est: estimate(d, e, p), cut: cut?.length ? whatIfCut(d, e, cut, p) : null }; }));
+ipcMain.handle('compliance', wrap(() => checklist(loadScenes(), db.prepare('SELECT * FROM elements').all(), loadDays())));
+ipcMain.handle('shotlist', wrap(() => { const els = db.prepare('SELECT * FROM elements').all(); return loadScenes().flatMap(s => shotList(s, els)); }));
+ipcMain.handle('revdiff', wrap((oldId, newId) => { const q = db.prepare('SELECT * FROM scenes WHERE doc_id=?'); const n = db.prepare("SELECT COUNT(*) c FROM documents WHERE kind='script' AND status='approved'").get().c;
+  return { ...diffScenes(q.all(oldId), q.all(newId), loadDays()), color: revisionColor(n - 1) }; }));
+ipcMain.handle('setProject', wrap(p => { const s = db.prepare('INSERT OR REPLACE INTO settings VALUES(?,?)'); for (const k of ['hours', 'region', 'overrides']) if (p[k] != null) s.run(k, JSON.stringify(p[k])); return true; }));
+ipcMain.handle('ratecard', wrap(() => { const rc = require('./ratecard'), p = proj(), c = rc.crewDay(p.hours, p.region, p.overrides); return { project: p, regions: rc.REGION_LIST, missing: rc.NOT_RESEARCHED, rows: rc.rows(p.region).map(e => ({ ...e, day: c[e.role] })) }; }));
+
+// ---- AD Prep Notes-to-Schedule & Prep Radar ----
+const { parseNotes, previewNoteChanges } = require('./notes');
+const { analyzeRisks } = require('./risk');
+ipcMain.handle('risks', wrap(() => analyzeRisks({
+  days: loadDays(),
+  scenes: loadScenes(),
+  elements: db.prepare('SELECT * FROM elements').all(),
+  docs: db.prepare('SELECT id,kind,status FROM documents').all()
+})));
+ipcMain.handle('previewNotes', wrap(text => {
+  const days = loadDays();
+  if (!days.length) throw new Error('Build a schedule first before applying notes.');
+  return previewNoteChanges(parseNotes(text), days, loadScenes());
+}));
+ipcMain.handle('applyNotes', wrap(({ proposedDays, addedElements }) => {
+  db_ready();
+  db.exec('DELETE FROM shoot_days');
+  const ins = db.prepare('INSERT INTO shoot_days(number,date,json) VALUES(?,?,?)');
+  db.transaction(() => proposedDays.forEach(d => ins.run(d.number, d.date, JSON.stringify(d))))();
+  if (addedElements?.length) {
+    const scRows = db.prepare("SELECT id, number FROM scenes WHERE doc_id IN (SELECT id FROM documents WHERE kind='script' AND status='approved')").all();
+    const scId = new Map(scRows.map(r => [String(r.number).toUpperCase(), r.id]));
+    const insEl = db.prepare("INSERT INTO elements(scene_id,category,name,note,status) VALUES(?,'props',?,'From AD prep notes','proposed')");
+    db.transaction(() => addedElements.forEach(e => { const sid = scId.get(String(e.scene).toUpperCase()); if (sid) insEl.run(sid, e.name); }))();
+  }
+  db.prepare('INSERT INTO history(action,detail) VALUES(?,?)').run('applyNotes', `${proposedDays.length} days updated`);
+  return true;
+}));
