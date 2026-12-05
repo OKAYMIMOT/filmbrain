@@ -6,5 +6,5 @@ const scenes = [mk(1, 'DINER', 'DAY', 30, ['MAYA']), mk(2, 'LOT', 'DAY', 20, ['J
 const r = schedule(scenes, { startDate: '2026-06-22', unavailable: { JOE: ['2026-06-23'] } });
 assert.ok(r.days.at(-1).type === 'night', 'night last'); assert.ok(r.days.every(d => d.date !== '2026-06-23' || !d.cast.includes('JOE')), 'JOE availability');
 assert.ok(r.warnings.some(w => /over the daily cap/.test(w)), 'cap warning'); assert.ok(r.days.every(d => ![0, 6].includes(new Date(d.date).getUTCDay())), 'weekends');
-const h = callSheetHTML(r.days[0], scenes.map(x => ({ ...x, heading: 'H', int_ext: 'INT' })), { title: '<X>' }, s); assert.ok(h.includes('&lt;X&gt;') && h.includes('DRAFT'));
+const h = callSheetHTML(r.days[0], scenes.map(x => ({ ...x, heading: 'H', int_ext: 'INT' })), { title: '<X>' }, s); assert.ok(h.includes('&lt;X&gt;') && h.includes('Draft schedule') && h.includes('SCENE REQUIREMENTS'));
 console.log('sun, scheduler, call sheet OK', r.days.length + ' days');
