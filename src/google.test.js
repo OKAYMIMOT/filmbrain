@@ -19,8 +19,8 @@ async function run() {
     assert.strictEqual(requests.length,2);
     assert.strictEqual(requests[1].options.method,'PUT');
     const body=JSON.parse(requests[1].options.body);
-    assert.deepStrictEqual(body.values[0],['Day','Date','Type','Locations','Scenes','Eighths','Estimated Hours','Cast']);
-    assert.deepStrictEqual(body.values[1],[1,'2026-12-08','day','Cafe','1',8,'','A']);
+    assert.deepStrictEqual(body.values[0],['DAY 1','2026-12-08','day SHOOT','Cafe','']);
+    assert.deepStrictEqual(body.values[1],['FRAMES','SCENE DESCRIPTION','CAST','TIMES','SCENE REQUIREMENTS']);
   } finally { global.fetch=originalFetch; }
   console.log('Google OAuth and Sheets export OK');
 }
