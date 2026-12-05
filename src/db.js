@@ -78,7 +78,7 @@ module.exports = async function open(file) {
   CREATE TABLE IF NOT EXISTS scenes(
     id INTEGER PRIMARY KEY, doc_id INTEGER REFERENCES documents(id), number TEXT, heading TEXT,
     int_ext TEXT, location TEXT, tod TEXT, body TEXT, characters TEXT, eighths INTEGER,
-    version INTEGER DEFAULT 1, UNIQUE(doc_id, number));
+    version INTEGER DEFAULT 1, day_hint INTEGER, frames TEXT, requirements TEXT, UNIQUE(doc_id, number));
   CREATE TABLE IF NOT EXISTS elements(
     id INTEGER PRIMARY KEY, scene_id INTEGER REFERENCES scenes(id) ON DELETE CASCADE,
     category TEXT, name TEXT, note TEXT, status TEXT DEFAULT 'proposed', source_doc INTEGER);
