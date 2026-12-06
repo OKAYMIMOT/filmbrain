@@ -525,6 +525,17 @@
   function buildImportedDays(sourceDays, scenes, options = {}) {
     const cursor = { date: dateValue(options.startDate), offset: 0, lastDate: null };
     const sorted = [...sourceDays].sort((a, b) => a.number - b.number);
+    const sourceDaysByScene = new Map();
+    for (const day of sorted) {
+      for (const event of day.events || []) {
+        for (const scene of event.sourceScenes || []) {
+          const number = text(scene.number).toUpperCase();
+          if (!number) continue;
+          if (!sourceDaysByScene.has(number)) sourceDaysByScene.set(number, new Set());
+          sourceDaysByScene.get(number).add(Number(day.number));
+        }
+      }
+    }
     const result = sorted.map((source) => {
       let date = source.date || addDays(cursor.lastDate || cursor.date, cursor.lastDate ? 1 : cursor.offset);
       while (!source.date && date && options.skipWeekends && [0, 6].includes(dateParts(date).getUTCDay())) {
@@ -532,11 +543,35 @@
       }
       cursor.offset++;
       if (date) cursor.lastDate = dateValue(date);
-      const byNumber = new Map(
-        scenes
-          .filter((scene) => Number(scene.day_hint) === Number(source.number) && text(scene.number))
-          .map((scene) => [String(scene.number).toUpperCase(), scene]),
-      );
+      const matchingScenes = (number) => {
+        const key = text(number).toUpperCase();
+        const candidates = scenes.filter((scene) => text(scene.number).toUpperCase() === key);
+        const sameDay = candidates.filter((scene) => Number(scene.day_hint) === Number(source.number));
+        if (sameDay.length) return sameDay;
+        const unhinted = candidates.filter((scene) => scene.day_hint == null || scene.day_hint === '');
+        return sourceDaysByScene.get(key)?.size === 1 ? unhinted : [];
+      };
+      const mergeStoryboard = (sourceScene) => {
+        const matches = matchingScenes(sourceScene.number);
+        if (!matches.length) return sourceScene;
+        const mergeUnique = (key) => [...new Set([...(sourceScene[key] || []), ...matches.flatMap((scene) => scene[key] || [])])];
+        const frames = new Map();
+        for (const frame of [...(sourceScene.frames || []), ...matches.flatMap((scene) => scene.frames || [])]) {
+          if (!text(frame.id) && !text(frame.frame) && !frame.imageDataUrl) continue;
+          const key = `${text(frame.id).toUpperCase()}|${text(frame.frame).toUpperCase()}`;
+          frames.set(key, { ...(frames.get(key) || {}), ...frame });
+        }
+        return {
+          ...sourceScene,
+          heading: sourceScene.heading || matches.find((scene) => scene.heading)?.heading || '',
+          int_ext: sourceScene.int_ext || matches.find((scene) => scene.int_ext)?.int_ext || '',
+          location: sourceScene.location || matches.find((scene) => scene.location)?.location || '',
+          tod: sourceScene.tod || matches.find((scene) => scene.tod)?.tod || '',
+          characters: mergeUnique('characters'),
+          requirements: mergeUnique('requirements'),
+          frames: frames.size ? [...frames.values()] : sourceScene.frames || [],
+        };
+      };
       const events = source.events.map((event) => {
         if (event.kind !== 'SHOOT') return { ...event };
         const sourceScenes = event.sourceScenes || [];
@@ -545,9 +580,9 @@
           ...event.shotIds.map((id) => id.split('-')[0]),
         ];
         const shootScenes = sourceScenes.length
-          ? sourceScenes
+          ? sourceScenes.map(mergeStoryboard)
           : [...new Set(refs)]
-            .map((number) => byNumber.get(String(number).toUpperCase()))
+            .flatMap((number) => matchingScenes(number))
             .filter(Boolean);
         return {
           ...event,
@@ -586,7 +621,7 @@
         weekday,
         type: dayScenes.some((scene) => /NIGHT/i.test(scene.tod || '')) ? 'NIGHT' : 'DAY',
         locations,
-        scenes: dayScenes.map((scene) => scene.number).filter(Boolean),
+        scenes: dayScenes.map((scene) => scene.number || scene.heading || 'Unnumbered scene').filter(Boolean),
         cast: [...new Set(dayScenes.flatMap((scene) => scene.characters || []))],
         events,
         timingSource: 'imported',

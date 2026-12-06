@@ -24,6 +24,8 @@ REQUIRED**. Confirm the imported schedule before distribution.
 
 The XLSX download preserves the Figma page appearance as one image per workbook tab. Use FilmBrain's Google Sheets or desktop XLSX export when you need cell-by-cell editable data.
 
+In the desktop app, drop in an ROP-layout PDF to import and approve its original schedule rows and event timings. Add a separate storyboard file to attach its explicit scene-matched cast, requirements, and images; frames without a clear scene match are not guessed. Build the schedule to keep source times, then export to styled XLSX, HTML, PDF, or Google Sheets. Missing times stay missing and are flagged for review.
+
 The desktop app reads shot IDs from storyboard spreadsheet rows and places embedded Excel images beside the matching IDs. Loose PNG/JPG/WebP images are matched by filename (for example `1-1.jpg`). Keep the scene-shot ID with each image; FilmBrain does not guess where unnumbered images belong. Image-only XLSX sheets are preserved as page images when imported as workbooks, but cannot be parsed into schedule rows; use the companion PDF or a text-based spreadsheet to build a schedule. The Figma plugin follows the same filename rule for loose PNG/JPG images; it does not assign unnumbered art by file order.
 
 ## Schedule exports
