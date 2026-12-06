@@ -64,7 +64,7 @@ function columnsFor(cells) {
   };
 }
 function namedImageShot(name) {
-  const file=String(name||'').split(/[\\/]/).pop();
+  const file=String(name||'').split(/[\\/]/).pop().replace(/\b\d{4}-\d{2}-\d{2}\b/g,'');
   if(!/\.(?:png|jpe?g|webp)$/i.test(file))return '';
   return file.match(/(?:^|[^A-Z0-9])(?:SCENE\s*)?(\d{1,3}[A-Z]?)[-_.](?:SHOT\s*)?(\d{1,3}[A-Z]?)(?=$|[^A-Z0-9])/i)?.slice(1).join('-').toUpperCase()||'';
 }

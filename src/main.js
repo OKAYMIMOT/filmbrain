@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, safeStorage, shell, dialog } = require('electron'); const path = require('path'), fs = require('fs');
+const { app, BrowserWindow, ipcMain, safeStorage, shell, dialog, nativeImage } = require('electron'); const path = require('path'), fs = require('fs');
 const open = require('./db'), ai = require('./ai'), rules = require('./rules'), { ingest, figmaStoryboardUrl, refreshHtmlDocument } = require('./ingest'), { parseScript } = require('./script');
 const google = require('./google');
 const { parseStoryboard, isStoryboard, namedImageShot, attachWorkbookImages } = require('./production_input');
@@ -66,10 +66,24 @@ ipcMain.handle('googleWriteSchedule', wrap(async ({days,info}={}) => {
 }));
 ipcMain.handle('ingest', wrap(async files => { const out = []; for (const f of files) { try { out.push({ file: f, ...await ingest(db, key(), f, hybrid) }); } catch (e) { out.push({ file: f, error: e.message }); } } return out; }));
 ipcMain.handle('docs', wrap(() => db.prepare('SELECT id,name,kind,stage,confidence,reasoning,summary,status,created FROM documents ORDER BY id DESC').all()));
-ipcMain.handle('clearDocs', wrap(() => { db.exec('DELETE FROM elements; DELETE FROM scenes; DELETE FROM documents; DELETE FROM shoot_days;'); return true; }));
+ipcMain.handle('clearDocs', wrap(() => { db.exec("DELETE FROM elements; DELETE FROM scenes; DELETE FROM documents; DELETE FROM shoot_days; DELETE FROM settings WHERE key='loose_board_panels';"); return true; }));
 ipcMain.handle('reclassify', wrap((id, kind) => db.prepare("UPDATE documents SET kind=?, confidence=1, reasoning='Set by you.' WHERE id=?").run(kind, id) && true));
 ipcMain.handle('reject', wrap(id => db.prepare("UPDATE documents SET status='rejected' WHERE id=?").run(id) && true));
-// Approving a script parses it into scenes (deterministic), then proposes elements via AI.
+function sliceStoryboardImage(filePath) {
+  const img = nativeImage.createFromPath(filePath);
+  if (img.isEmpty()) return [];
+  const { width, height } = img.getSize();
+  if (!width || !height) return [];
+  if (width <= height * 1.4) return [img.toDataURL()];
+  const cols = Math.min(6, Math.max(2, Math.round(width / (height * 1.15))));
+  const panelW = Math.floor(width / cols);
+  const out = [];
+  for (let i = 0; i < cols; i++) {
+    const crop = img.crop({ x: i * panelW, y: 0, width: i === cols - 1 ? width - i * panelW : panelW, height });
+    if (!crop.isEmpty()) out.push(crop.toDataURL());
+  }
+  return out;
+}
 ipcMain.handle('approve', wrap(async id => {
   let d = await refreshHtmlDocument(db, db.prepare('SELECT * FROM documents WHERE id=?').get(id));
   if (!d) throw new Error('Document not found.');
@@ -87,9 +101,16 @@ ipcMain.handle('approve', wrap(async id => {
     return true;
   }
   if (d.kind === 'storyboard' || isStoryboard(d.name,d.text)) {
+    const ext=path.extname(d.path||'').toLowerCase();
+    if(['.png','.jpg','.jpeg','.webp'].includes(ext) && !namedImageShot(d.name)){
+      const panels=sliceStoryboardImage(d.path);
+      const existing=JSON.parse(db.prepare("SELECT value FROM settings WHERE key='loose_board_panels'").get()?.value||'[]');
+      db.prepare("INSERT OR REPLACE INTO settings VALUES('loose_board_panels',?)").run(JSON.stringify([...existing,...panels]));
+      db.prepare("UPDATE documents SET kind='storyboard',stage='pre-production',status='approved',reasoning=? WHERE id=?").run(`Sliced into ${panels.length} storyboard panel(s).`,id);
+      return true;
+    }
     let items=parseStoryboard(d.text,d.name);
     if(!items.length)throw new Error('No scene/shot IDs could be matched. Use IDs such as 1-1 in the storyboard rows, or name each loose image with its matching ID (for example 1-1.jpg).');
-    const ext=path.extname(d.path||'').toLowerCase();
     if(['.xlsx','.xlsm'].includes(ext))items=await attachWorkbookImages(d.path,items);
     if(['.png','.jpg','.jpeg','.webp'].includes(ext)){
       const shot=namedImageShot(d.name),mime={'.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp'}[ext];
@@ -240,6 +261,20 @@ const loadScenes = () => db.prepare("SELECT s.*,d.kind source_kind,d.name source
   if(importedDoc){const importedScenes=sc.filter(s=>Number(s.doc_id)!==Number(importedDoc.id));const days=buildDaysFromSchedule(JSON.parse(importedDoc.schedule_json),importedScenes,o);r={days,warnings:days.flatMap(d=>(d.warnings||[]).map(w=>`Day ${d.number}: ${w}`))}}
   else if(hasBoards){const {scheduleProduction}=require('./production_scheduler');const uniq=new Map();for(const s of sc.filter(x=>x.source_kind==='storyboard')){const key=`${s.day_hint||'?'}/${String(s.number).toUpperCase()}`;if(!uniq.has(key))uniq.set(key,{...s});else{const v=uniq.get(key);v.frames=[...new Map([...v.frames,...s.frames].map(f=>[`${f.id}|${f.description}|${f.frame}`,f])).values()];v.requirements=[...new Set([...v.requirements,...s.requirements])];v.characters=[...new Set([...v.characters,...s.characters])];}}r=scheduleProduction([...uniq.values()],o)}
   else {r=schedule(sc,o);const els=elsByScene(),scMap=new Map(sc.map(s=>[String(s.number),s]));r.days.forEach(d=>{d.timing=estimateDayTiming(d.scenes.map(n=>scMap.get(String(n))).filter(Boolean),els)})}
+  const loosePanels = JSON.parse(db.prepare("SELECT value FROM settings WHERE key='loose_board_panels'").get()?.value || '[]');
+  if (loosePanels.length) {
+    let pIdx = 0;
+    for (const d of r.days || []) {
+      for (const ev of d.events || []) {
+        if (ev.kind !== 'SHOOT') continue;
+        for (const sc of ev.scenes || []) {
+          for (const fr of sc.frames || []) {
+            if (!fr.imageDataUrl && pIdx < loosePanels.length) fr.imageDataUrl = loosePanels[pIdx++];
+          }
+        }
+      }
+    }
+  }
   db.exec('DELETE FROM shoot_days'); const ins = db.prepare('INSERT INTO shoot_days(number,date,json) VALUES(?,?,?)');
   db.transaction(() => r.days.forEach(d => ins.run(d.number, d.date, JSON.stringify(d))))();
   db.prepare('INSERT INTO history(action,detail) VALUES(?,?)').run('schedule', `${r.days.length} days, ${r.warnings.length} warnings`); return r; }));
