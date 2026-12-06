@@ -1,6 +1,7 @@
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const { namedImageShot } = require('./production_input');
 const { parseSchedulePdf } = require('../figma-plugin/rop_schedule');
+const { extractPageImages } = require('./pdf_images');
 function extractHtmlText(html) {
   const figma = [...String(html).matchAll(/<iframe\b[^>]*\bsrc\s*=\s*(["'])(.*?)\1/gi)]
     .map(m => m[2].replace(/&amp;/g, '&'))
@@ -21,11 +22,13 @@ async function refreshHtmlDocument(db, document) {
 async function extractPdf(file, pdfParse = require('pdf-parse')) {
   let currentDay = '';
   const pages = [];
+  const pageImages = [];
   const result = await pdfParse(fs.readFileSync(file), { pagerender: async page => {
     const content=await page.getTextContent({normalizeWhitespace:true,disableCombineTextItems:true});
     const items=content.items.map(i=>({text:String(i.str||'').trim(),x:i.transform[4],y:i.transform[5]})).filter(i=>i.text);
     const pageNumber=Number(page.pageNumber)||pages.length+1,view=page.view||[0,0,1920,1080];
     pages[pageNumber-1]={width:view[2]-view[0],items};
+    pageImages[pageNumber-1]=await extractPageImages(page);
     const baselines=new Map();for(const i of items){const y=Math.round(i.y);if(!baselines.has(y))baselines.set(y,[]);baselines.get(y).push(i)}
     const leftLines=[...baselines].map(([y,a])=>({y,items:a.filter(i=>i.x<140).sort((x,z)=>x.x-z.x),text:a.filter(i=>i.x<140).sort((x,z)=>x.x-z.x).map(i=>i.text).join('').replace(/\s+/g,'')})).sort((a,b)=>b.y-a.y);
     const dayLine=[...baselines].map(([y,a])=>({y,text:a.filter(i=>i.x<400).sort((x,z)=>x.x-z.x).map(i=>i.text).join('').replace(/\s+/g,'')})).find(i=>/^DAY(?:ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN|\d+)$/i.test(i.text));if(dayLine)currentDay=dayLine.text.replace(/^DAY/i,'DAY ');
@@ -45,6 +48,20 @@ async function extractPdf(file, pdfParse = require('pdf-parse')) {
     return rows.join('\n');
   }});
   const parsed=parseSchedulePdf(pages.filter(Boolean));
+  if (parsed.recognized) {
+    const allImgs = pageImages.flat().filter(Boolean);
+    let imgIdx = 0;
+    for (const day of parsed.days || []) {
+      for (const ev of day.events || []) {
+        if (ev.kind !== 'SHOOT') continue;
+        for (const sc of ev.scenes || []) {
+          for (const fr of sc.frames || []) {
+            if (!fr.imageDataUrl && imgIdx < allImgs.length) fr.imageDataUrl = allImgs[imgIdx++].dataUrl;
+          }
+        }
+      }
+    }
+  }
   return {text:result.text,schedule:parsed.recognized?parsed:null};
 }
 async function extractText(file) {
