@@ -36,7 +36,7 @@ assert.ok(html.includes('TBD'));
 assert.ok(html.includes('Wardrobe #1'));
 assert.ok(html.includes('Wardrobe Change'));
 assert.ok(html.includes('<img src="data:image/png;base64,ZmFrZQ==" alt="Storyboard frame 6-1">'));
-assert.ok(html.includes('STORYBOARD IMAGE'));
+assert.ok(!html.includes('STORYBOARD IMAGE'));
 assert.ok(html.includes('<th colspan="2">FRAMES</th>'));
 assert.ok(html.includes('<td colspan="4">Rory Tips Open / Ball Doc'));
 assert.ok(html.includes('class="call lunch"'));
