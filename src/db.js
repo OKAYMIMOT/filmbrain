@@ -2,8 +2,9 @@ const fs = require('fs');
 const initSqlJs = require('sql.js');
 
 function wrapSqlJs(rawDb, file) {
+  let transactionDepth = 0;
   const save = () => {
-    if (file && file !== ':memory:') {
+    if (transactionDepth === 0 && file && file !== ':memory:') {
       fs.writeFileSync(file, Buffer.from(rawDb.export()));
     }
   };
@@ -18,13 +19,16 @@ function wrapSqlJs(rawDb, file) {
     transaction(fn) {
       return (...args) => {
         rawDb.run('BEGIN');
+        transactionDepth++;
         try {
           const res = fn(...args);
           rawDb.run('COMMIT');
+          transactionDepth--;
           save();
           return res;
         } catch (e) {
           rawDb.run('ROLLBACK');
+          transactionDepth--;
           throw e;
         }
       };
@@ -74,7 +78,8 @@ module.exports = async function open(file) {
   CREATE TABLE IF NOT EXISTS documents(
     id INTEGER PRIMARY KEY, name TEXT, path TEXT, hash TEXT UNIQUE, text TEXT,
     kind TEXT, stage TEXT, confidence REAL, reasoning TEXT, summary TEXT,
-    status TEXT DEFAULT 'pending', created TEXT DEFAULT CURRENT_TIMESTAMP);
+    status TEXT DEFAULT 'pending', created TEXT DEFAULT CURRENT_TIMESTAMP,
+    schedule_json TEXT);
   CREATE TABLE IF NOT EXISTS scenes(
     id INTEGER PRIMARY KEY, doc_id INTEGER REFERENCES documents(id), number TEXT, heading TEXT,
     int_ext TEXT, location TEXT, tod TEXT, body TEXT, characters TEXT, eighths INTEGER,
@@ -84,5 +89,8 @@ module.exports = async function open(file) {
     category TEXT, name TEXT, note TEXT, status TEXT DEFAULT 'proposed', source_doc INTEGER);
   CREATE TABLE IF NOT EXISTS history(
     id INTEGER PRIMARY KEY, at TEXT DEFAULT CURRENT_TIMESTAMP, action TEXT, detail TEXT);`);
+  if (!db.prepare('PRAGMA table_info(documents)').all().some(column => column.name === 'schedule_json')) {
+    db.exec('ALTER TABLE documents ADD COLUMN schedule_json TEXT');
+  }
   return db;
 };

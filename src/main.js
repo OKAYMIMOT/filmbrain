@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, safeStorage, shell } = require('electron');
 const open = require('./db'), ai = require('./ai'), rules = require('./rules'), { ingest, figmaStoryboardUrl } = require('./ingest'), { parseScript } = require('./script');
 const google = require('./google');
 const { parseStoryboard, isStoryboard, namedImageShot, attachWorkbookImages } = require('./production_input');
+const { scenesFromSchedule, buildDaysFromSchedule } = require('./schedule_import');
 const hybrid = { classify: async (k, n, t) => { const r = rules.classify(n, t); if (!k || r.confidence >= 0.8) return r; try { return await ai.classify(k, n, t); } catch { return r; } } };
 let db; const key = () => {
   if (process.env.ANTHROPIC_API_KEY) return process.env.ANTHROPIC_API_KEY;
@@ -13,11 +14,17 @@ let db; const key = () => {
 const STAGES = ['development', 'pre-production', 'production', 'wrap'];
 const REQUIRED = { development: ['script', 'agency_brief'], 'pre-production': ['storyboard', 'cast_list', 'location_info', 'permit', 'insurance', 'schedule'], production: ['call_sheet'], wrap: [] };
 
+app.disableHardwareAcceleration();
+
 app.whenReady().then(async () => {
   db = await open(path.join(app.getPath('userData'), 'project.db'));
   for (const sql of ['ALTER TABLE scenes ADD COLUMN day_hint INTEGER','ALTER TABLE scenes ADD COLUMN frames TEXT','ALTER TABLE scenes ADD COLUMN requirements TEXT']) { try { db.exec(sql); } catch {} }
-  const win = new BrowserWindow({ width: 1280, height: 820, webPreferences: { preload: path.join(__dirname, 'preload.js') } });
-  win.loadFile(path.join(__dirname, '../renderer/index.html'));
+  const win = new BrowserWindow({ width: 1280, height: 820, show:false, backgroundColor:'#f6f7f9', webPreferences: { preload: path.join(__dirname, 'preload.js') } });
+  win.once('ready-to-show',()=>win.show());
+  await win.loadFile(path.join(__dirname, '../renderer/index.html'));
+  win.webContents.on('console-message',(_event,level,message,source,line)=> {
+    if(level>=2) console.error(`[renderer] ${message} (${source}:${line})`);
+  });
 });
 const wrap = fn => async (_e, ...a) => { try { return { ok: true, data: await fn(...a) }; } catch (e) { return { ok: false, error: e.message }; } };
 ipcMain.handle('setKey', wrap(k => {
@@ -64,6 +71,14 @@ ipcMain.handle('reject', wrap(id => db.prepare("UPDATE documents SET status='rej
 // Approving a script parses it into scenes (deterministic), then proposes elements via AI.
 ipcMain.handle('approve', wrap(async id => {
   const d = db.prepare('SELECT * FROM documents WHERE id=?').get(id);
+  if (d.schedule_json) {
+    const items = scenesFromSchedule(JSON.parse(d.schedule_json));
+    const ins = db.prepare('INSERT INTO scenes(doc_id,number,heading,int_ext,location,tod,body,characters,eighths,day_hint,frames,requirements) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(doc_id,number) DO UPDATE SET heading=excluded.heading,int_ext=excluded.int_ext,location=excluded.location,tod=excluded.tod,body=excluded.body,characters=excluded.characters,day_hint=excluded.day_hint,frames=excluded.frames,requirements=excluded.requirements,version=version+1');
+    db.transaction(() => items.forEach(s => ins.run(id,s.number,s.heading,s.int_ext,s.location,s.tod,s.body,JSON.stringify(s.characters),s.eighths,s.day_hint,JSON.stringify(s.frames),JSON.stringify(s.requirements))))();
+    db.prepare("UPDATE documents SET kind='storyboard',stage='pre-production',status='approved' WHERE id=?").run(id);
+    db.prepare('INSERT INTO history(action,detail) VALUES(?,?)').run('approve', `${d.name} (source schedule)`);
+    return true;
+  }
   if (figmaStoryboardUrl(d.text)) {
     db.prepare("UPDATE documents SET kind='storyboard',stage='pre-production',status='approved',reasoning='Figma storyboard link saved. Frame import requires Figma access.' WHERE id=?").run(id);
     db.prepare('INSERT INTO history(action,detail) VALUES(?,?)').run('approve', `${d.name} (Figma storyboard link)`);
@@ -91,6 +106,24 @@ ipcMain.handle('approve', wrap(async id => {
   db.prepare("UPDATE documents SET status='approved' WHERE id=?").run(id);
   db.prepare('INSERT INTO history(action,detail) VALUES(?,?)').run('approve', `${d.name} (${d.kind})`); return true; }));
 ipcMain.handle('scenes', wrap(() => db.prepare("SELECT * FROM scenes WHERE doc_id IN (SELECT id FROM documents WHERE kind IN ('script','storyboard') AND status='approved') ORDER BY CAST(number AS INTEGER), number").all().map(s => ({ ...s, characters: JSON.parse(s.characters || '[]'), elements: db.prepare('SELECT * FROM elements WHERE scene_id=?').all(s.id) }))));
+ipcMain.handle('updateScene', wrap((id, updates) => {
+  if(!updates || !Number.isInteger(Number(id)))throw new Error('Scene update is invalid.');
+  const scene=db.prepare('SELECT * FROM scenes WHERE id=?').get(id);
+  if(!scene)throw new Error('Scene not found.');
+  const number=String(updates.number||scene.number).trim();
+  if(!number)throw new Error('Scene/shot number is required.');
+  const conflict=db.prepare('SELECT id FROM scenes WHERE doc_id=? AND number=? AND id!=?').get(scene.doc_id,number,id);
+  if(conflict)throw new Error(`Scene ${number} already exists in this source.`);
+  const heading=String(updates.heading||scene.heading||`Scene ${number}`).trim();
+  const location=String(updates.location||scene.location||'Location TBD').trim();
+  const tod=String(updates.tod||scene.tod||'').trim().toUpperCase();
+  const dayHint=updates.dayHint===''||updates.dayHint==null?null:Number(updates.dayHint);
+  if(dayHint!==null&&!Number.isInteger(dayHint))throw new Error('Day assignment must be a whole number.');
+  const characters=Array.isArray(updates.characters)?updates.characters.map(x=>String(x).trim()).filter(Boolean):typeof updates.characters==='string'?updates.characters.split(/[,\n|]/).map(x=>x.trim()).filter(Boolean):JSON.parse(scene.characters||'[]');
+  db.prepare('UPDATE scenes SET number=?,heading=?,location=?,tod=?,characters=?,day_hint=? WHERE id=?').run(number,heading,location,tod,JSON.stringify(characters),dayHint,id);
+  db.prepare('INSERT INTO history(action,detail) VALUES(?,?)').run('edit',`Scene ${number} updated in review`);
+  return {...scene,number,heading,location,tod,characters,day_hint:dayHint};
+}));
 const setting = (k, d) => { const v = db.prepare('SELECT value FROM settings WHERE key=?').get(k)?.value; return v == null ? d : JSON.parse(v); };
 ipcMain.handle('breakdown', wrap(async mode => {
   const todo = mode === 'ai' ? db.prepare('SELECT * FROM scenes').all() : db.prepare('SELECT * FROM scenes WHERE id NOT IN (SELECT scene_id FROM elements)').all(); let n = 0;
@@ -168,10 +201,11 @@ ipcMain.handle('stage', wrap(() => {
 const { schedule } = require('./scheduler'), { sunTimes } = require('./sun'), { callSheetHTML } = require('./callsheet'), { fetchWeather } = require('./weather'), { estimateDayTiming } = require('./grading');
 const db_ready = () => db.exec("CREATE TABLE IF NOT EXISTS shoot_days(id INTEGER PRIMARY KEY, number INTEGER, date TEXT, json TEXT)");
 const loadScenes = () => db.prepare("SELECT s.*,d.kind source_kind,d.name source_name FROM scenes s JOIN documents d ON d.id=s.doc_id WHERE d.status='approved' AND d.kind IN ('script','storyboard') ORDER BY d.id,s.id").all().map(s => ({ ...s, characters: JSON.parse(s.characters || '[]'), frames:JSON.parse(s.frames||'[]'), requirements:JSON.parse(s.requirements||'[]') }));
-  ipcMain.handle('schedule', wrap(o => { db_ready(); const sc = loadScenes(); if (!sc.length) throw new Error('Add production attachments and approve them. A screenplay is optional.');
+  ipcMain.handle('schedule', wrap(o => { db_ready(); const sc = loadScenes(); const importedDoc=db.prepare("SELECT id,schedule_json FROM documents WHERE status='approved' AND schedule_json IS NOT NULL ORDER BY id DESC LIMIT 1").get(); if (!sc.length&&!importedDoc) throw new Error('Add production attachments and approve them. A screenplay is optional.');
   const hasBoards=sc.some(s=>s.source_kind==='storyboard');
   let r;
-  if(hasBoards){const {scheduleProduction}=require('./production_scheduler');const uniq=new Map();for(const s of sc.filter(x=>x.source_kind==='storyboard')){const key=`${s.day_hint||'?'}/${String(s.number).toUpperCase()}`;if(!uniq.has(key))uniq.set(key,{...s});else{const v=uniq.get(key);v.frames=[...new Map([...v.frames,...s.frames].map(f=>[`${f.id}|${f.description}|${f.frame}`,f])).values()];v.requirements=[...new Set([...v.requirements,...s.requirements])];v.characters=[...new Set([...v.characters,...s.characters])];}}r=scheduleProduction([...uniq.values()],o)}
+  if(importedDoc){const importedScenes=sc.filter(s=>Number(s.doc_id)!==Number(importedDoc.id));const days=buildDaysFromSchedule(JSON.parse(importedDoc.schedule_json),importedScenes,o);r={days,warnings:days.flatMap(d=>(d.warnings||[]).map(w=>`Day ${d.number}: ${w}`))}}
+  else if(hasBoards){const {scheduleProduction}=require('./production_scheduler');const uniq=new Map();for(const s of sc.filter(x=>x.source_kind==='storyboard')){const key=`${s.day_hint||'?'}/${String(s.number).toUpperCase()}`;if(!uniq.has(key))uniq.set(key,{...s});else{const v=uniq.get(key);v.frames=[...new Map([...v.frames,...s.frames].map(f=>[`${f.id}|${f.description}|${f.frame}`,f])).values()];v.requirements=[...new Set([...v.requirements,...s.requirements])];v.characters=[...new Set([...v.characters,...s.characters])];}}r=scheduleProduction([...uniq.values()],o)}
   else {r=schedule(sc,o);const els=elsByScene(),scMap=new Map(sc.map(s=>[String(s.number),s]));r.days.forEach(d=>{d.timing=estimateDayTiming(d.scenes.map(n=>scMap.get(String(n))).filter(Boolean),els)})}
   db.exec('DELETE FROM shoot_days'); const ins = db.prepare('INSERT INTO shoot_days(number,date,json) VALUES(?,?,?)');
   db.transaction(() => r.days.forEach(d => ins.run(d.number, d.date, JSON.stringify(d))))();

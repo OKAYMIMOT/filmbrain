@@ -1,6 +1,6 @@
 figma.showUI(__html__, { width: 410, height: 700, themeColors: true });
 
-const COLORS = { ink:'#111111', gray:'#CCCCCC', green:'#93C47D', pale:'#B6D7A8', white:'#FFFFFF', red:'#FF0000' };
+const COLORS = { ink:'#111111', gray:'#CCCCCC', green:'#93C47D', pale:'#B6D7A8', orange:'#F4B183', white:'#FFFFFF', red:'#FF0000' };
 // Proportions follow the six real template columns A:F. B stays open for art.
 const WIDTHS = [65,232,323,137,91,412], PAGE_W = 1320, PAGE_H = 1020, MARGIN = 30;
 let regularFont = {family:'Arial',style:'Regular'}, boldFont = {family:'Arial',style:'Bold'}, italicFont = {family:'Arial',style:'Italic'}, boldItalicFont = {family:'Arial',style:'Bold Italic'};
@@ -55,7 +55,7 @@ async function renderWorkbook(payload){
 
 async function renderPages(payload){
   const source=figma.currentPage;await source.loadAsync();
-  const ids=[...new Set((payload.days||[]).flatMap(d=>(d.events||[]).flatMap(e=>(e.scenes||[]).flatMap(s=>(s.frames||[]).map(f=>f.id)))))];
+  const ids=[...new Set((payload.days||[]).flatMap(d=>(d.events||[]).flatMap(e=>(e.scenes||[]).flatMap(s=>(s.frames||[]).map(f=>f.id))))).filter(Boolean)];
   const matched=chooseFrames(source,ids),images=new Map();for(const item of payload.artwork||[]){const list=images.get(item.id)||[];list.push(item.bytes);images.set(item.id,list)}
   for(const [id,node] of matched){const list=images.get(id)||[];list.push(await node.exportAsync({format:'PNG',constraint:{type:'WIDTH',value:280}}));images.set(id,list);}
   await loadFonts();
