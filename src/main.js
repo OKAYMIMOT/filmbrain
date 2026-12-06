@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, safeStorage, shell } = require('electron'); const path = require('path'), fs = require('fs');
+const { app, BrowserWindow, ipcMain, safeStorage, shell, dialog } = require('electron'); const path = require('path'), fs = require('fs');
 const open = require('./db'), ai = require('./ai'), rules = require('./rules'), { ingest, figmaStoryboardUrl, refreshHtmlDocument } = require('./ingest'), { parseScript } = require('./script');
 const google = require('./google');
 const { parseStoryboard, isStoryboard, namedImageShot, attachWorkbookImages } = require('./production_input');
@@ -179,8 +179,14 @@ ipcMain.handle('exportScheduleHtml', wrap(async info => {
   const days=loadDays();
   if(!days.length)throw new Error('Build a schedule before exporting HTML.');
   const {renderScheduleHtml}=require('../figma-plugin/schedule_html');
-  const out=path.join(app.getPath('documents'),'FilmBrain_Shooting_Schedule.html');
-  fs.writeFileSync(out,renderScheduleHtml(days,info||{}),'utf8');return out;
+  const {canceled,filePath}=await dialog.showSaveDialog({
+    title:'Download FilmBrain schedule',
+    defaultPath:path.join(app.getPath('documents'),'FilmBrain_Shooting_Schedule.html'),
+    filters:[{name:'HTML schedule',extensions:['html']}],
+  });
+  if(canceled)return {canceled:true};
+  if(!filePath)throw new Error('Could not choose a destination for the HTML schedule.');
+  fs.writeFileSync(filePath,renderScheduleHtml(days,info||{}),'utf8');return filePath;
 }));
 ipcMain.handle('exportSchedulePdf', wrap(async info => {
   const days=loadDays();

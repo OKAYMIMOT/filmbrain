@@ -15,7 +15,7 @@ const html = renderScheduleHtml([{
       number: '6',
       heading: 'WIDE · DARK ECU SERIES IN SHADE',
       characters: ['Rory', 'Hero Ball'],
-      frames: [{ id: '6-1' }],
+      frames: [{ id: '6-1', imageDataUrl: 'data:image/png;base64,ZmFrZQ==' }, { id: '6-2' }],
       requirements: ['Wardrobe #1', 'Wardrobe Change', 'Driver'],
     }] },
     { kind: 'Lunch', start: '12:00', end: '13:00' },
@@ -35,6 +35,7 @@ assert.ok(html.includes('7:00A–7:30A'));
 assert.ok(html.includes('TBD'));
 assert.ok(html.includes('Wardrobe #1'));
 assert.ok(html.includes('Wardrobe Change'));
+assert.ok(html.includes('<img src="data:image/png;base64,ZmFrZQ==" alt="Storyboard frame 6-1">'));
 assert.ok(html.includes('STORYBOARD IMAGE'));
 assert.ok(html.includes('<th colspan="2">FRAMES</th>'));
 assert.ok(html.includes('<td colspan="4">Rory Tips Open / Ball Doc'));

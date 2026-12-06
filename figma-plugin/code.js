@@ -58,6 +58,7 @@ async function renderPages(payload){
   const ids=[...new Set((payload.days||[]).flatMap(d=>(d.events||[]).flatMap(e=>(e.scenes||[]).flatMap(s=>(s.frames||[]).map(f=>f.id))))).filter(Boolean)];
   const matched=chooseFrames(source,ids),images=new Map();for(const item of payload.artwork||[]){const list=images.get(item.id)||[];list.push(item.bytes);images.set(item.id,list)}
   for(const [id,node] of matched){const list=images.get(id)||[];list.push(await node.exportAsync({format:'PNG',constraint:{type:'WIDTH',value:280}}));images.set(id,list);}
+  for(const item of payload.scannedArtwork||[])if(!matched.has(item.id)&&!images.has(item.id))images.set(item.id,[item.bytes]);
   await loadFonts();
   let out=figma.root.children.find(p=>p.name==='FilmBrain Schedule');
   if(!out){out=figma.createPage();out.name='FilmBrain Schedule';}
@@ -117,6 +118,8 @@ async function renderPages(payload){
 
 figma.ui.onmessage=async msg=>{
   try{
+    if(msg.type==='export-started'){figma.notify('Preparing your standalone HTML schedule download…');return;}
+    if(msg.type==='export-complete'){figma.notify('Standalone HTML schedule download started.');return;}
     if(msg.type==='scan'){
       const page=figma.currentPage;await page.loadAsync();
       const matched=identifiedFrames(page);

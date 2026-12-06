@@ -7,7 +7,7 @@
 3. Select `figma-plugin/manifest.json`.
 4. Open the editable storyboard file, then run **FilmBrain Schedule Builder** from **Plugins → Development**.
 5. Drop the production files into the first panel. XLSX/XLSM workbooks can be imported in two ways: **Import schedule workbook into Figma** preserves the workbook's cells, styling, layout, and embedded images as editable Figma layers; **Build schedule pages in Figma** uses the six-column template and preserves recognized ROP timings. Legacy XLS workbooks supply rows and timings but do not support embedded-art extraction. Recognized ROP-layout PDFs preserve scene rows and source event timings; conventional shot-list PDFs remain supported. PDF-embedded images are not extracted.
-6. Use **Scan open Figma board** to capture frames whose names or text contain scene-shot IDs. **Save identified images to Desktop** lets you select Desktop (or another folder) and writes shot-labeled image files such as `1-1.png`. Build schedule pages to place the same captured frames beside matching shots, or import an XLSX/XLSM workbook to retain its original layout.
+6. Use **Scan open Figma board** to capture frames whose names or text contain scene-shot IDs. **Save identified images to Desktop** lets you select Desktop (or another folder) and writes shot-labeled image files such as `1-1.png`. Build schedule pages to place the same captured frames beside matching shots; the scan captures also fill image matches that cannot be resolved during schedule generation. Or import an XLSX/XLSM workbook to retain its original layout.
 
 The schedule builder for PDF/CSV inputs remains available separately. Workbook import preserves the schedule's existing timing instead of regenerating it.
 
@@ -22,7 +22,7 @@ estimates. Missing source times display as `TBD`. Storyboard-only inputs still
 use heuristic timing; those pages are marked **ESTIMATED TIMINGS · AD REVIEW
 REQUIRED**. Confirm the imported schedule before distribution.
 
-Use **Export standalone HTML (.html)** after editing the Figma canvas. The downloaded file embeds an image of each final schedule page, including edits made directly on the canvas, and opens in a regular browser without Figma.
+Use **Download schedule (.html)** after editing the Figma canvas. The downloaded file embeds an image of each final schedule page, including edits made directly on the canvas, and opens in a regular browser without Figma.
 
 The desktop app can import an ROP-layout PDF directly, preserve its event timings, and merge separate storyboard images only when their scene IDs match. Drop in the PDF, optionally add storyboard files, and select **Build my schedule**. Missing source times stay missing and are flagged for review.
 

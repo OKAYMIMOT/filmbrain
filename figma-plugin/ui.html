@@ -32,8 +32,8 @@
 </section>
 <section class="card">
   <h2>3. Adjust on the Figma canvas, then export</h2><div class="sub">Edit the schedule pages in Figma, then export a standalone HTML copy that opens in any browser.</div>
-  <div class="row export" id="exports"><button class="primary" id="html">Export standalone HTML (.html)</button></div>
-  <div class="status" id="exportStatus"></div>
+  <div class="row export" id="exports"><button class="primary" id="html">Download schedule (.html)</button></div>
+  <div class="status" id="exportStatus" role="status" aria-live="polite"></div>
   <div class="hint">The HTML file embeds the final Figma schedule pages. Recipients do not need Figma to view it.</div>
 </section>
 
@@ -127,7 +127,7 @@ const buildDaysWithEstimates=buildDays;
 buildDays=function(scenes){const sourceDays=importedRopDays.filter(day=>day.hasSchedule);if(sourceDays.length)return FilmBrainRop.buildImportedDays(sourceDays,scenes,{startDate:$('#date').value||undefined,skipWeekends:$('#weekends').checked});return buildDaysWithEstimates(scenes).map(day=>({...day,timingSource:'estimated'}));};
 function plus(t,m){const[h,min]=String(t).split(':').map(Number),v=(h*60+min+m)%1440;return`${String(Math.floor(v/60)).padStart(2,'0')}:${String(v%60).padStart(2,'0')}`}
 function minus(t,m){const[h,min]=String(t).split(':').map(Number),v=(h*60+min-m+1440)%1440;return`${String(Math.floor(v/60)).padStart(2,'0')}:${String(v%60).padStart(2,'0')}`}
-async function build(){const scenes=[...parseScenes(),...importedRopDays.flatMap(day=>day.events.flatMap(event=>event.sourceScenes||[]))];if(!scenes.length)throw new Error('No scene or shot rows found. Add a schedule or shot-list file, or run this plugin inside a Figma board containing scene-shot IDs.');lastSchedule={days:buildDays(scenes),info:{title:$('#title').value,address:$('#address').value.trim(),hospital:$('#hospital').value.trim(),adName:$('#adName').value.trim(),adPhone:$('#adPhone').value.trim(),logoBytes:projectLogo?.bytes||null,logoDataUrl:projectLogo?.dataUrl||''},artwork:[...artworkByShot].flatMap(([id,list])=>list.map(bytes=>({id,bytes})))};send('generate', {payload:lastSchedule});}
+async function build(){const scenes=[...parseScenes(),...importedRopDays.flatMap(day=>day.events.flatMap(event=>event.sourceScenes||[]))];if(!scenes.length)throw new Error('No scene or shot rows found. Add a schedule or shot-list file, or run this plugin inside a Figma board containing scene-shot IDs.');lastSchedule={days:buildDays(scenes),info:{title:$('#title').value,address:$('#address').value.trim(),hospital:$('#hospital').value.trim(),adName:$('#adName').value.trim(),adPhone:$('#adPhone').value.trim(),logoBytes:projectLogo?.bytes||null,logoDataUrl:projectLogo?.dataUrl||''},artwork:[...artworkByShot].flatMap(([id,list])=>list.map(bytes=>({id,bytes}))),scannedArtwork:[...identifiedImages].map(([id,bytes])=>({id,bytes}))};send('generate', {payload:lastSchedule});}
 function bytesToDataUrl(bytes,mime='image/png'){let bin='';for(let i=0;i<bytes.length;i+=0x8000)bin+=String.fromCharCode(...bytes.subarray(i,i+0x8000));return`data:${mime};base64,${btoa(bin)}`}
 function download(blob,name){const a=document.createElement('a'),u=URL.createObjectURL(blob);a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1000)}
 async function exportXlsx(){if(!pageImages.length)throw new Error('Export schedule pages from Figma first.');const wb=XLSX.utils.book_new();pageImages.forEach((_,i)=>XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['']]),`Page ${i+1}`));const raw=XLSX.write(wb,{bookType:'xlsx',type:'array'}),zip=await JSZip.loadAsync(raw);for(let i=0;i<pageImages.length;i++){const sheet=`xl/worksheets/sheet${i+1}.xml`,rels=`xl/worksheets/_rels/sheet${i+1}.xml.rels`,drawing=`xl/drawings/drawing${i+1}.xml`,drawingRels=`xl/drawings/_rels/drawing${i+1}.xml.rels`,img=`xl/media/page${i+1}.png`;let sx=await zip.file(sheet).async('string');if(!sx.includes('xmlns:r='))sx=sx.replace('<worksheet ','<worksheet xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ');sx=sx.replace('</worksheet>','<drawing r:id="rIdFilmBrain"/></worksheet>');zip.file(sheet,sx);zip.file(rels,`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdFilmBrain" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing${i+1}.xml"/></Relationships>`);zip.file(drawing,`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><xdr:oneCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="10058400" cy="7772400"/><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="1" name="FilmBrain schedule page ${i+1}"/><xdr:cNvPicPr/></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor></xdr:wsDr>`);zip.file(drawingRels,`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/page${i+1}.png"/></Relationships>`);zip.file(img,pageImages[i].bytes)}let ct=await zip.file('[Content_Types].xml').async('string');if(!ct.includes('Extension="png"'))ct=ct.replace('</Types>','<Default Extension="png" ContentType="image/png"/></Types>');for(let i=1;i<=pageImages.length;i++)ct=ct.replace('</Types>',`<Override PartName="/xl/drawings/drawing${i}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/></Types>`);zip.file('[Content_Types].xml',ct);download(new Blob([await zip.generateAsync({type:'uint8array'})],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),'FilmBrain_Call_Sheet.xlsx')}
@@ -166,7 +166,8 @@ window.onmessage=async e=>{
       const images=pages.map(page=>bytesToDataUrl(page.bytes));
       const html=FilmBrainScheduleHtml.renderSchedulePageImagesHtml(images,$('#title').value||'FilmBrain Shooting Schedule');
       download(new Blob([html],{type:'text/html;charset=utf-8'}),'FilmBrain_Shooting_Schedule.html');
-      show($('#exportStatus'),`Standalone HTML download started (${pages.length} page${pages.length===1?'':'s'}).`);
+      show($('#exportStatus'),`Download started: FilmBrain_Shooting_Schedule.html (${pages.length} page${pages.length===1?'':'s'}).`);
+      send('export-complete');
     }catch(error){
       show($('#exportStatus'),error.message,true);
     }finally{
@@ -186,7 +187,8 @@ $('#html').onclick=()=>{
     pageImages=[];
     htmlExportPending=true;
     $('#html').disabled=true;
-    show($('#exportStatus'),'Capturing the final Figma schedule pages…');
+    show($('#exportStatus'),'Preparing your standalone HTML download… Capturing the final Figma schedule pages.');
+    send('export-started');
     send('export-pages');
   }catch(error){
     htmlExportPending=false;
