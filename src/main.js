@@ -70,6 +70,20 @@ ipcMain.handle('clearDocs', wrap(() => { db.exec('DELETE FROM elements; DELETE F
 ipcMain.handle('reclassify', wrap((id, kind) => db.prepare("UPDATE documents SET kind=?, confidence=1, reasoning='Set by you.' WHERE id=?").run(kind, id) && true));
 ipcMain.handle('reject', wrap(id => db.prepare("UPDATE documents SET status='rejected' WHERE id=?").run(id) && true));
 // Approving a script parses it into scenes (deterministic), then proposes elements via AI.
+async function captureFigmaEmbed(url) {
+  const win = new BrowserWindow({ show: false, width: 1280, height: 800, webPreferences: { offscreen: true } });
+  try {
+    await win.loadURL(url);
+    await new Promise(r => setTimeout(r, 3500));
+    const img = await win.webContents.capturePage();
+    return img.isEmpty() ? '' : img.toDataURL();
+  } catch {
+    return '';
+  } finally {
+    win.destroy();
+  }
+}
+
 ipcMain.handle('approve', wrap(async id => {
   let d = await refreshHtmlDocument(db, db.prepare('SELECT * FROM documents WHERE id=?').get(id));
   if (!d) throw new Error('Document not found.');
@@ -82,7 +96,9 @@ ipcMain.handle('approve', wrap(async id => {
     return true;
   }
   if (figmaStoryboardUrl(d.text)) {
-    db.prepare("UPDATE documents SET kind='storyboard',stage='pre-production',status='approved',reasoning='Figma storyboard link saved. Frame import requires Figma access.' WHERE id=?").run(id);
+    const captured = await captureFigmaEmbed(figmaStoryboardUrl(d.text));
+    if (captured) db.prepare("INSERT OR REPLACE INTO settings VALUES('figma_embed_capture',?)").run(captured);
+    db.prepare("UPDATE documents SET kind='storyboard',stage='pre-production',status='approved',reasoning=? WHERE id=?").run(captured ? 'Figma storyboard captured.' : 'Figma storyboard link saved. Frame import requires Figma access.', id);
     db.prepare('INSERT INTO history(action,detail) VALUES(?,?)').run('approve', `${d.name} (Figma storyboard link)`);
     return true;
   }
@@ -240,6 +256,19 @@ const loadScenes = () => db.prepare("SELECT s.*,d.kind source_kind,d.name source
   if(importedDoc){const importedScenes=sc.filter(s=>Number(s.doc_id)!==Number(importedDoc.id));const days=buildDaysFromSchedule(JSON.parse(importedDoc.schedule_json),importedScenes,o);r={days,warnings:days.flatMap(d=>(d.warnings||[]).map(w=>`Day ${d.number}: ${w}`))}}
   else if(hasBoards){const {scheduleProduction}=require('./production_scheduler');const uniq=new Map();for(const s of sc.filter(x=>x.source_kind==='storyboard')){const key=`${s.day_hint||'?'}/${String(s.number).toUpperCase()}`;if(!uniq.has(key))uniq.set(key,{...s});else{const v=uniq.get(key);v.frames=[...new Map([...v.frames,...s.frames].map(f=>[`${f.id}|${f.description}|${f.frame}`,f])).values()];v.requirements=[...new Set([...v.requirements,...s.requirements])];v.characters=[...new Set([...v.characters,...s.characters])];}}r=scheduleProduction([...uniq.values()],o)}
   else {r=schedule(sc,o);const els=elsByScene(),scMap=new Map(sc.map(s=>[String(s.number),s]));r.days.forEach(d=>{d.timing=estimateDayTiming(d.scenes.map(n=>scMap.get(String(n))).filter(Boolean),els)})}
+  const figmaCapture = db.prepare("SELECT value FROM settings WHERE key='figma_embed_capture'").get()?.value || '';
+  if (figmaCapture) {
+    for (const d of r.days || []) {
+      for (const ev of d.events || []) {
+        if (ev.kind !== 'SHOOT') continue;
+        for (const sc of ev.scenes || []) {
+          for (const fr of sc.frames || []) {
+            if (!fr.imageDataUrl) fr.imageDataUrl = figmaCapture;
+          }
+        }
+      }
+    }
+  }
   db.exec('DELETE FROM shoot_days'); const ins = db.prepare('INSERT INTO shoot_days(number,date,json) VALUES(?,?,?)');
   db.transaction(() => r.days.forEach(d => ins.run(d.number, d.date, JSON.stringify(d))))();
   db.prepare('INSERT INTO history(action,detail) VALUES(?,?)').run('schedule', `${r.days.length} days, ${r.warnings.length} warnings`); return r; }));
