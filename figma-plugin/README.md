@@ -6,12 +6,14 @@
 2. In Figma, open **Plugins → Development → Import plugin from manifest…**.
 3. Select `figma-plugin/manifest.json`.
 4. Open the editable storyboard file, then run **FilmBrain Schedule Builder** from **Plugins → Development**.
-5. Drop the production PDFs or Excel schedule into the first panel. The Excel importer reads day tabs, shot rows, source event times, and embedded XLSX/XLSM storyboard images. Legacy XLS workbooks supply rows and timings but cannot be used to extract embedded artwork. PDF input currently supplies shot rows only; timing is estimated, so use the XLSX when preserving exact ROP times matters.
-6. Use **Scan open Figma board** to capture frames whose names or text contain scene-shot IDs. **Save identified images to Desktop** lets you select Desktop (or another folder) and writes shot-labeled image files such as `1-1.png`. Then build the schedule; FilmBrain places the same captured frames beside their matching shots on the generated page.
+5. Drop the production files into the first panel. XLSX/XLSM workbooks can be imported in two ways: **Import schedule workbook into Figma** preserves the workbook's cells, styling, layout, and embedded images as editable Figma layers; **Build schedule pages in Figma** uses the six-column template and preserves recognized ROP timings. Legacy XLS workbooks supply rows and timings but do not support embedded-art extraction. PDF input supplies shot rows only, so its timings are estimated.
+6. Use **Scan open Figma board** to capture frames whose names or text contain scene-shot IDs. **Save identified images to Desktop** lets you select Desktop (or another folder) and writes shot-labeled image files such as `1-1.png`. Build schedule pages to place the same captured frames beside matching shots, or import an XLSX/XLSM workbook to retain its original layout.
 
-The page layout follows the six-column reference: frame IDs, reserved storyboard image area, scene description, cast, times, and scene requirements. SET/SHOOT bands use the template gray, red shoot labels, Rockwell when available, and green wardrobe callouts. If a storyboard image is not available, the image column stays open for later placement.
+The schedule builder for PDF/CSV inputs remains available separately. Workbook import preserves the schedule's existing timing instead of regenerating it.
 
-Only frames with a recognized scene-shot ID are exported or placed. If the browser file-system picker is unavailable, the plugin downloads a ZIP of ID-named PNG/JPG files instead; extract it to Desktop. Unidentified images are never assigned by file order.
+The generated page layout follows the six-column reference: frame IDs, storyboard image area, scene description, cast, times, and scene requirements. SET/SHOOT bands use the template gray, red shoot labels, Rockwell when available, and green wardrobe callouts. If artwork is unavailable, the image column stays open for later placement.
+
+Board scanning only captures frames with a recognized scene-shot ID, and loose images are only matched by explicit ID. Workbook-anchored images retain their original cell positions. Unidentified loose images are never assigned by file order. If the browser file-system picker is unavailable, the plugin downloads a ZIP of ID-named PNG/JPG files instead; extract it to Desktop.
 
 When an Excel run-of-production schedule is imported, FilmBrain preserves its
 day tabs, shoot dates, call times, SET/SHOOT times, meal and wrap rows, and

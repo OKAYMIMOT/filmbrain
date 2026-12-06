@@ -17,6 +17,27 @@ function identifiedFrames(page){const nodes=frameCandidates(page),ids=new Set(no
 function timing(t){const match=String(t||'').match(/^(\d{1,2}):(\d{2})$/);if(!match)return'TBD';const h=Number(match[1]),m=Number(match[2]);if(h>23||m>59)return'TBD';return`${h%12||12}:${String(m).padStart(2,'0')}${h>=12?'P':'A'}`;}
 function dateLabel(value){const match=String(value||'').match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);return match?`${Number(match[2])}/${Number(match[3])}/${match[1]}`:value||'TBD';}
 
+function cellLabel(parent,x,y,w,h,value,style,scale){
+  if(value===undefined||value===null||String(value)==='')return;
+  const n=figma.createText();n.fontName=style.font?.bold?boldFont:regularFont;n.fontSize=Math.max(6,Number(style.font?.size||10)*4/3*scale);n.characters=String(value);n.fills=[{type:'SOLID',color:rgb(style.font?.color||COLORS.ink)}];n.textAlignHorizontal=style.align||'LEFT';n.textAlignVertical=style.vertical||'TOP';n.textAutoResize='HEIGHT';n.x=x+3*scale;n.y=y+1*scale;n.resize(Math.max(4,w-6*scale),Math.max(5,h-2*scale));parent.appendChild(n);
+}
+function drawWorkbookCell(parent,x,y,w,h,cell,payload,scale,merged=false){
+  const style=payload.styles?.[cell?.s||0]||{fill:COLORS.white,border:true,font:{family:'Rockwell',size:10,color:COLORS.ink}};const r=figma.createRectangle();r.name='Schedule cell';r.x=x;r.y=y;r.resize(Math.max(1,w),Math.max(1,h));r.fills=[{type:'SOLID',color:rgb(style.fill||COLORS.white)}];r.strokes=style.border?[{type:'SOLID',color:rgb(COLORS.ink)}]:[];r.strokeWeight=Math.max(0.5,0.75*scale);parent.appendChild(r);cellLabel(parent,x,y,w,h,cell?.v,style,scale);
+}
+async function renderWorkbook(payload){
+  await loadFonts();let out=figma.root.children.find(p=>p.name==='FilmBrain Schedule');if(!out){out=figma.createPage();out.name='FilmBrain Schedule';}await out.loadAsync();for(const child of [...out.children])child.remove();figma.currentPage=out;
+  const margin=30,availableWidth=PAGE_W-margin*2,headerRows=4;let pageNo=0;
+  for(const sheet of payload.sheets||[]){const sourceWidth=sheet.colWidths.reduce((a,b)=>a+b,0),scale=Math.min(1,availableWidth/sourceWidth),widths=sheet.colWidths.map(w=>w*scale),xs=[margin];for(let c=0;c<6;c++)xs[c+1]=xs[c]+widths[c];const heights=sheet.rowHeights.map(h=>Math.max(9,h*4/3*scale));let cursor=Math.min(headerRows,sheet.rows.length),sheetPage=0;
+    while(cursor<sheet.rows.length||sheetPage===0){let pageRows=[],used=0,topRows=[];const topCount=Math.min(headerRows,sheet.rows.length);for(let r=0;r<topCount;r++){pageRows.push(r);used+=heights[r]||15}const bodyStart=cursor,limit=PAGE_H-72-used;while(cursor<sheet.rows.length&&(used+(heights[cursor]||15)<=limit||cursor===bodyStart)){pageRows.push(cursor);used+=heights[cursor]||15;cursor++}sheetPage++;pageNo++;
+      const frame=figma.createFrame();frame.name=`Schedule Page ${pageNo} · ${sheet.name}${sheetPage>1?` (${sheetPage})`:''}`;frame.resize(PAGE_W,PAGE_H);frame.fills=[{type:'SOLID',color:rgb(COLORS.white)}];frame.clipsContent=true;frame.x=(pageNo-1)*(PAGE_W+80);frame.y=0;out.appendChild(frame);const rowYs=new Map();let y=22;
+      for(const ri of pageRows){if(rowYs.has(ri))continue;rowYs.set(ri,y);const row=sheet.rows[ri]||[];let c=0;while(c<6){const merge=sheet.merges.find(m=>m.r===ri&&m.c===c),endC=merge?.ec??c,endR=merge?.er??ri;let w=0,h=0;for(let cc=c;cc<=endC&&cc<6;cc++)w+=widths[cc];for(let rr=ri;rr<=endR&&rr<sheet.rows.length;rr++)h+=heights[rr]||15;const cell=row[c]||{v:'',s:0};drawWorkbookCell(frame,xs[c],y,w,h,cell,payload,scale,!!merge);c=endC+1;}y+=heights[ri]||15}
+      for(const image of sheet.images||[]){const iy=rowYs.get(image.row);if(iy===undefined||image.col<0||image.col>=6)continue;const bytes=image.bytes instanceof Uint8Array?image.bytes:new Uint8Array(image.bytes),im=figma.createImage(bytes),r=figma.createRectangle();r.name=image.name||'Imported schedule image';r.x=xs[image.col]+image.dx*scale;r.y=iy+image.dy*scale;r.resize(Math.max(2,image.w*scale),Math.max(2,image.h*scale));r.fills=[{type:'IMAGE',scaleMode:'FIT',imageHash:im.hash}];r.strokes=[];frame.appendChild(r)}
+      label(frame,margin,PAGE_H-35,620,20,`${sheet.name} · FilmBrain editable import`,{size:9,color:'#555555'});label(frame,800,PAGE_H-35,480,20,`Page ${pageNo}`,{size:9,align:'RIGHT',color:'#555555'});if(cursor>=sheet.rows.length)break;
+    }
+  }
+  await figma.clientStorage.setAsync('filmbrainSchedulePage','FilmBrain Schedule');return{pageCount:pageNo,matchedFrames:0,importedWorkbook:true};
+}
+
 async function renderPages(payload){
   const source=figma.currentPage;await source.loadAsync();
   const ids=[...new Set((payload.days||[]).flatMap(d=>(d.events||[]).flatMap(e=>(e.scenes||[]).flatMap(s=>(s.frames||[]).map(f=>f.id)))))];
@@ -91,6 +112,10 @@ figma.ui.onmessage=async msg=>{
     if(msg.type==='generate'){
       if(!msg.payload?.days?.length)throw new Error('Add at least one shot-list or storyboard file first.');
       const result=await renderPages(msg.payload);figma.ui.postMessage({type:'built',...result});figma.notify(`FilmBrain created ${result.pageCount} schedule page(s).`);return;
+    }
+    if(msg.type==='import-workbook'){
+      if(!msg.payload?.sheets?.length)throw new Error('Drop a valid schedule workbook into the first step.');
+      const result=await renderWorkbook(msg.payload);figma.ui.postMessage({type:'workbook-imported',...result});figma.notify(`FilmBrain imported ${result.pageCount} workbook page(s).`);return;
     }
     if(msg.type==='export-pages'){
       const page=figma.root.children.find(p=>p.name==='FilmBrain Schedule');if(!page)throw new Error('Build the FilmBrain schedule first.');await page.loadAsync();
