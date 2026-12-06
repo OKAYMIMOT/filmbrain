@@ -66,6 +66,7 @@ ipcMain.handle('googleWriteSchedule', wrap(async ({days,info}={}) => {
 }));
 ipcMain.handle('ingest', wrap(async files => { const out = []; for (const f of files) { try { out.push({ file: f, ...await ingest(db, key(), f, hybrid) }); } catch (e) { out.push({ file: f, error: e.message }); } } return out; }));
 ipcMain.handle('docs', wrap(() => db.prepare('SELECT id,name,kind,stage,confidence,reasoning,summary,status,created FROM documents ORDER BY id DESC').all()));
+ipcMain.handle('clearDocs', wrap(() => { db.exec('DELETE FROM elements; DELETE FROM scenes; DELETE FROM documents; DELETE FROM shoot_days;'); return true; }));
 ipcMain.handle('reclassify', wrap((id, kind) => db.prepare("UPDATE documents SET kind=?, confidence=1, reasoning='Set by you.' WHERE id=?").run(kind, id) && true));
 ipcMain.handle('reject', wrap(id => db.prepare("UPDATE documents SET status='rejected' WHERE id=?").run(id) && true));
 // Approving a script parses it into scenes (deterministic), then proposes elements via AI.

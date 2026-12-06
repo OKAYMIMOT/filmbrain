@@ -10,7 +10,8 @@ async function loadFonts(){for(const family of ['Rockwell','Arial']){try{await f
 function box(parent,x,y,w,h,fill=COLORS.white,stroke=COLORS.ink){const n=figma.createRectangle();n.x=x;n.y=y;n.resize(w,h);n.fills=[{type:'SOLID',color:rgb(fill)}];n.strokes=stroke?[{type:'SOLID',color:rgb(stroke)}]:[];n.strokeWeight=1;parent.appendChild(n);return n;}
 function bandRules(parent,x,y,w,h){box(parent,x,y,w,2,COLORS.ink,null);box(parent,x,y+h-2,w,2,COLORS.ink,null);}
 function label(parent,x,y,w,h,value,{size=13,bold=false,color=COLORS.ink,align='LEFT',vertical='TOP',font=regularFont}={}){const n=figma.createText();n.fontName=bold?boldFont:font;n.fontSize=size;n.characters=String(value||'');n.fills=[{type:'SOLID',color:rgb(color)}];n.textAlignHorizontal=align;n.textAlignVertical=vertical;n.textAutoResize='HEIGHT';n.x=x+5;n.y=y+4;n.resize(Math.max(8,w-10),Math.max(8,h-8));parent.appendChild(n);return n;}
-function shotIds(text){return [...String(text||'').matchAll(/\b(\d{1,3}[A-Z]?[- ]\d{1,3}[A-Z]?)\b/gi)].map(m=>m[1].replace(' ','-').toUpperCase());}
+function normalizeShotId(id){return String(id||'').trim().replace(/[.\s]+/g,'-').replace(/\b0+(\d)/g,'$1').toUpperCase();}
+function shotIds(text){return [...String(text||'').matchAll(/\b(\d{1,3}[A-Z]?[-.\s]\d{1,3}[A-Z]?)\b/gi)].map(m=>normalizeShotId(m[1]));}
 function isFrameCandidate(node){return ['FRAME','COMPONENT','INSTANCE','GROUP'].includes(node.type)||(node.type==='RECTANGLE'&&Array.isArray(node.fills)&&node.fills.some(fill=>fill.type==='IMAGE'));}
 function frameCandidates(page){return page.findAll(isFrameCandidate);}
 function chooseFrames(page,ids){const nodes=frameCandidates(page),map=new Map();for(const id of ids){let hit=nodes.filter(n=>shotIds(n.name).includes(id)).sort((a,b)=>(a.width*a.height)-(b.width*b.height))[0];if(!hit){const txt=page.findAll(n=>n.type==='TEXT'&&shotIds(n.characters).includes(id))[0];let p=txt?.parent;while(p&&!isFrameCandidate(p))p=p.parent;hit=p||null;}if(hit)map.set(id,hit);}return map;}
@@ -55,10 +56,10 @@ async function renderWorkbook(payload){
 
 async function renderPages(payload){
   const source=figma.currentPage;await source.loadAsync();
-  const ids=[...new Set((payload.days||[]).flatMap(d=>(d.events||[]).flatMap(e=>(e.scenes||[]).flatMap(s=>(s.frames||[]).map(f=>f.id))))).filter(Boolean)];
-  const matched=chooseFrames(source,ids),images=new Map();for(const item of payload.artwork||[]){const list=images.get(item.id)||[];list.push(item.bytes);images.set(item.id,list)}
-  for(const [id,node] of matched){const list=images.get(id)||[];list.push(await node.exportAsync({format:'PNG',constraint:{type:'WIDTH',value:280}}));images.set(id,list);}
-  for(const item of payload.scannedArtwork||[])if(!matched.has(item.id)&&!images.has(item.id))images.set(item.id,[item.bytes]);
+  const ids=[...new Set((payload.days||[]).flatMap(d=>(d.events||[]).flatMap(e=>(e.scenes||[]).flatMap(s=>(s.frames||[]).map(f=>normalizeShotId(f.id)))))).filter(Boolean)];
+  const matched=chooseFrames(source,ids),images=new Map();for(const item of payload.artwork||[]){const key=normalizeShotId(item.id);const list=images.get(key)||[];list.push(item.bytes);images.set(key,list)}
+  for(const [id,node] of matched){const key=normalizeShotId(id);const list=images.get(key)||[];list.push(await node.exportAsync({format:'PNG',constraint:{type:'WIDTH',value:280}}));images.set(key,list);}
+  for(const item of payload.scannedArtwork||[]){const key=normalizeShotId(item.id);if(!matched.has(key)&&!images.has(key))images.set(key,[item.bytes]);}
   await loadFonts();
   let out=figma.root.children.find(p=>p.name==='FilmBrain Schedule');
   if(!out){out=figma.createPage();out.name='FilmBrain Schedule';}
