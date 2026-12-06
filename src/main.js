@@ -233,7 +233,7 @@ ipcMain.handle('exportScheduleHtml', wrap(async info => {
   fs.writeFileSync(xlsxPath,buffer);
   const win=new BrowserWindow({show:false});
   try{
-    await win.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent(html));
+    await win.loadFile(htmlPath);
     const pdf=await win.webContents.printToPDF({pageSize:'Letter',landscape:true,printBackground:true,preferCSSPageSize:true,margins:{top:0.28,bottom:0.28,left:0.28,right:0.28}});
     fs.writeFileSync(pdfPath,pdf);
   }finally{win.destroy();}
