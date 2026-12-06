@@ -29,7 +29,11 @@
   }
 
   function safeImage(value) {
-    return /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(String(value || '')) ? value : '';
+    const raw = String(value || '').trim();
+    if (!raw) return '';
+    if (/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(raw)) return raw;
+    if (/^[A-Za-z0-9+/=]{64,}$/.test(raw)) return `data:image/png;base64,${raw}`;
+    return '';
   }
 
   function imageFor(frame, artwork) {
