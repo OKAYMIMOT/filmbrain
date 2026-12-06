@@ -1,0 +1,91 @@
+figma.showUI(__html__, { width: 410, height: 700, themeColors: true });
+
+const COLORS = { ink:'#111111', gray:'#CCCCCC', green:'#93C47D', pale:'#B6D7A8', white:'#FFFFFF', red:'#FF0000' };
+// Proportions follow the six real template columns A:F. B stays open for art.
+const WIDTHS = [65,232,323,137,91,412], PAGE_W = 1320, PAGE_H = 1020, MARGIN = 30;
+let regularFont = {family:'Arial',style:'Regular'}, boldFont = {family:'Arial',style:'Bold'};
+
+function rgb(hex){const h=hex.replace('#','');return{r:parseInt(h.slice(0,2),16)/255,g:parseInt(h.slice(2,4),16)/255,b:parseInt(h.slice(4,6),16)/255};}
+async function loadFonts(){for(const family of ['Rockwell','Arial']){try{await figma.loadFontAsync({family,style:'Regular'});await figma.loadFontAsync({family,style:'Bold'});regularFont={family,style:'Regular'};boldFont={family,style:'Bold'};break}catch{}}}
+function box(parent,x,y,w,h,fill=COLORS.white,stroke=COLORS.ink){const n=figma.createRectangle();n.x=x;n.y=y;n.resize(w,h);n.fills=[{type:'SOLID',color:rgb(fill)}];n.strokes=stroke?[{type:'SOLID',color:rgb(stroke)}]:[];n.strokeWeight=1;parent.appendChild(n);return n;}
+function label(parent,x,y,w,h,value,{size=13,bold=false,color=COLORS.ink,align='LEFT',vertical='TOP',font=regularFont}={}){const n=figma.createText();n.fontName=bold?boldFont:font;n.fontSize=size;n.characters=String(value||'');n.fills=[{type:'SOLID',color:rgb(color)}];n.textAlignHorizontal=align;n.textAlignVertical=vertical;n.textAutoResize='HEIGHT';n.x=x+5;n.y=y+4;n.resize(Math.max(8,w-10),Math.max(8,h-8));parent.appendChild(n);return n;}
+function shotIds(text){return [...String(text||'').matchAll(/\b(\d{1,3}[A-Z]?[- ]\d{1,3}[A-Z]?)\b/gi)].map(m=>m[1].replace(' ','-').toUpperCase());}
+function frameCandidates(page){return page.findAll(n=>n.type==='FRAME'||n.type==='COMPONENT'||n.type==='INSTANCE');}
+function chooseFrames(page,ids){const nodes=frameCandidates(page),map=new Map();for(const id of ids){let hit=nodes.filter(n=>shotIds(n.name).includes(id)).sort((a,b)=>(a.width*a.height)-(b.width*b.height))[0];if(!hit){const txt=page.findAll(n=>n.type==='TEXT'&&String(n.characters||'').trim().toUpperCase()===id)[0];let p=txt?.parent;while(p&&p.type!=='FRAME'&&p.type!=='COMPONENT'&&p.type!=='INSTANCE')p=p.parent;hit=p||null;}if(hit)map.set(id,hit);}return map;}
+function timing(t){const [hh,mm]=String(t||'').split(':').map(Number),h=Number.isFinite(hh)?hh:7,m=Number.isFinite(mm)?mm:0;return`${h%12||12}:${String(m).padStart(2,'0')}${h>=12?'P':'A'}`;}
+
+async function renderPages(payload){
+  const source=figma.currentPage;await source.loadAsync();
+  const ids=[...new Set((payload.days||[]).flatMap(d=>(d.events||[]).flatMap(e=>(e.scenes||[]).flatMap(s=>(s.frames||[]).map(f=>f.id)))))];
+  const matched=chooseFrames(source,ids),images=new Map();for(const item of payload.artwork||[]){const list=images.get(item.id)||[];list.push(item.bytes);images.set(item.id,list)}
+  for(const [id,node] of matched){try{images.set(id,[await node.exportAsync({format:'PNG',constraint:{type:'WIDTH',value:280}})]);}catch{}}
+  await loadFonts();
+  let out=figma.root.children.find(p=>p.name==='FilmBrain Schedule');
+  if(!out){out=figma.createPage();out.name='FilmBrain Schedule';}
+  await out.loadAsync();for(const child of [...out.children])child.remove();figma.currentPage=out;
+  let pageNo=0,pageFrame=null,y=0,blocksOnPage=0;
+  const startPage=(day,continuation=false)=>{
+    pageNo++;pageFrame=figma.createFrame();pageFrame.name=`Schedule Page ${pageNo} · Day ${day.number}`;pageFrame.resize(PAGE_W,PAGE_H);pageFrame.fills=[{type:'SOLID',color:rgb(COLORS.white)}];pageFrame.clipsContent=true;pageFrame.x=(pageNo-1)*(PAGE_W+80);pageFrame.y=0;out.appendChild(pageFrame);
+    label(pageFrame,MARGIN,16,250,54,`DAY: ${day.weekday||''}\nDATE: ${day.date||''}\nDAY: ${day.number} of ${payload.days.length}`,{size:11,bold:true,vertical:'CENTER'});
+    label(pageFrame,350,18,500,48,payload.info?.title||'FILMBRAIN SHOOT SCHEDULE',{size:17,bold:true,align:'CENTER',vertical:'CENTER'});
+    label(pageFrame,880,16,410,54,`${(day.locations||[]).join(' · ')}\n${payload.info?.address||''}${payload.info?.hospital?`\nNearest Hospital: ${payload.info.hospital}`:''}`,{size:10,bold:true,align:'RIGHT',vertical:'CENTER'});
+    const headers=['FRAMES','','SCENE DESCRIPTION','CAST','TIMES','SCENE REQUIREMENTS'];let x=MARGIN;for(let i=0;i<6;i++){box(pageFrame,x,78,WIDTHS[i],30,COLORS.white);if(headers[i])label(pageFrame,x,78,WIDTHS[i],30,headers[i],{size:10,bold:true,align:'CENTER',vertical:'CENTER'});x+=WIDTHS[i];}
+    const calls=(day.events||[]).filter(e=>['Production Call','Breakfast RTS','General Crew Call'].includes(e.kind));
+    if(calls.length){let eX=MARGIN+WIDTHS[0]+WIDTHS[1]+WIDTHS[2]+WIDTHS[3];box(pageFrame,MARGIN,108,WIDTHS.reduce((a,b)=>a+b,0),64,COLORS.white);label(pageFrame,eX,108,WIDTHS[4],64,calls.map(c=>timing(c.start)).join('\n'),{size:11,bold:true,align:'CENTER',vertical:'CENTER'});label(pageFrame,eX+WIDTHS[4],108,WIDTHS[5],64,calls.map(c=>c.kind).join('\n'),{size:11,bold:true,vertical:'CENTER'});}
+    y=calls.length?172:108;blocksOnPage=0;
+    if(continuation)label(pageFrame,MARGIN,y,1260,18,`${payload.info?.title||'SHOOTING SCHEDULE'} · CONTINUED`,{size:9,bold:true,color:'#555555'});
+  };
+  const footer=()=>{const yy=PAGE_H-42;box(pageFrame,MARGIN,yy,1260,1,COLORS.ink,null);label(pageFrame,MARGIN,yy+6,520,24,payload.info?.adName?`${payload.info.adName} 1st AD  ${payload.info.adPhone||''}`:'FILMBRAIN SHOOT SCHEDULE',{size:10});label(pageFrame,560,yy+6,180,24,`Page ${pageNo}`,{size:10,align:'CENTER'});label(pageFrame,890,yy+6,400,24,new Date().toLocaleString(),{size:10,align:'RIGHT'});};
+  for(const day of payload.days||[]){
+    startPage(day,false);
+    for(let i=0;i<(day.events||[]).length;i++){
+      const e=day.events[i];if(e.kind==='SET'){
+        const shoot=day.events[i+1]?.kind==='SHOOT'?day.events[++i]:null;
+        const scenes=shoot?.scenes||[],estimate=38+scenes.reduce((sum,s)=>sum+Math.min(300,Math.max(126,96+Math.ceil(Math.max((s.frames||[]).length,1)/2)*64)),0);
+        if(y+estimate>PAGE_H-54){footer();startPage(day,true);}
+        const bx=MARGIN, merged=WIDTHS[0]+WIDTHS[1]+WIDTHS[2]+WIDTHS[3],tx=bx+merged,ax=tx+WIDTHS[4];
+        for(let c=0,xx=bx;c<6;c++){box(pageFrame,xx,y,WIDTHS[c],19,COLORS.gray);xx+=WIDTHS[c];}label(pageFrame,bx,y,merged,19,`${e.location||'LOCATION TBD'}${(e.sceneNumbers||[]).length?` · SCENES ${(e.sceneNumbers||[]).join(', ')}`:''}`,{size:9,bold:true,align:'CENTER',vertical:'CENTER'});label(pageFrame,tx,y,WIDTHS[4],19,`${timing(e.start)}–${timing(e.end)}`,{size:9,bold:true,align:'CENTER',vertical:'CENTER'});label(pageFrame,ax,y,WIDTHS[5],19,'SET',{size:9,bold:true,vertical:'CENTER'});y+=19;
+        if(shoot){for(let c=0,xx=bx;c<6;c++){box(pageFrame,xx,y,WIDTHS[c],19,COLORS.gray);xx+=WIDTHS[c];}label(pageFrame,tx,y,WIDTHS[4],19,`${timing(shoot.start)}–${timing(shoot.end)}`,{size:9,bold:true,color:COLORS.red,align:'CENTER',vertical:'CENTER'});label(pageFrame,ax,y,WIDTHS[5],19,'SHOOT',{size:9,bold:true,color:COLORS.red,vertical:'CENTER'});y+=19;}
+        for(const s of scenes){
+          const req=[...(s.requirements||[]),...(s.frames||[]).flatMap(f=>f.requirements||[])],ward=req.filter(x=>/wardrobe|costume|outfit|look/i.test(x)),changes=ward.filter(x=>/wardrobe change/i.test(x)),looks=ward.filter(x=>!changes.includes(x)),other=req.filter(x=>!ward.includes(x)).join('\n');
+          const h=Math.min(300,Math.max(126,96+Math.ceil(Math.max((s.frames||[]).length,1)/2)*64));if(y+h>PAGE_H-54){footer();startPage(day,true);}const xs=[MARGIN];for(let k=0;k<6;k++)xs[k+1]=xs[k]+WIDTHS[k];
+          for(let c=0;c<6;c++)box(pageFrame,xs[c],y,WIDTHS[c],h,COLORS.white);
+          const frameIds=(s.frames||[]).map(f=>f.id).filter(Boolean);label(pageFrame,xs[0],y,WIDTHS[0],h,frameIds.join('\n'),{size:8,bold:true,align:'CENTER',vertical:'CENTER'});
+          const imageEntries=frameIds.flatMap(id=>(images.get(id)||[]).map(bytes=>({id,bytes})));if(!imageEntries.length)label(pageFrame,xs[1]+8,y+8,WIDTHS[1]-16,h-16,'STORYBOARD IMAGE\nDROP ZONE',{size:9,bold:true,color:'#888888',align:'CENTER',vertical:'CENTER'});for(let j=0;j<imageEntries.length;j++){const entry=imageEntries[j],im=figma.createImage(entry.bytes);const r=figma.createRectangle();r.name=`Storyboard ${entry.id}`;r.x=xs[1]+8+(j%2)*110;r.y=y+8+Math.floor(j/2)*64;r.resize(104,58);r.fills=[{type:'IMAGE',scaleMode:'FIT',imageHash:im.hash}];r.strokes=[{type:'SOLID',color:rgb('#CCCCCC')}];r.strokeWeight=0.5;pageFrame.appendChild(r);}
+          label(pageFrame,xs[2],y,WIDTHS[2],h,`${s.heading||`Scene ${s.number||''}`}\n${(s.frames||[]).map(f=>f.description&&f.description!==s.heading?f.description:'').filter(Boolean).join('\n')}`,{size:10,bold:true,align:'CENTER',vertical:'CENTER'});
+          label(pageFrame,xs[3],y,WIDTHS[3],h,(s.characters||[]).join('\n'),{size:10,bold:true,align:'CENTER',vertical:'CENTER'});
+          label(pageFrame,xs[5],y,WIDTHS[5],h,other,{size:9,bold:true,vertical:'TOP'});
+          if(looks.length){box(pageFrame,xs[5],y+h-(changes.length?40:20),WIDTHS[5],20,COLORS.green,null);label(pageFrame,xs[5],y+h-(changes.length?40:20),WIDTHS[5],20,looks.join(' / '),{size:9,bold:true,align:'CENTER',vertical:'CENTER'});}if(changes.length){box(pageFrame,xs[5],y+h-20,WIDTHS[5],20,COLORS.pale,null);label(pageFrame,xs[5],y+h-20,WIDTHS[5],20,changes.join(' / '),{size:9,bold:true,align:'CENTER',vertical:'CENTER'});}
+          y+=h;
+        }
+        blocksOnPage++;
+        if(blocksOnPage>=4&&i<day.events.length-1){footer();startPage(day,true);}
+      }else if(e.kind==='Company Move'){
+        if(y+30>PAGE_H-54){footer();startPage(day,true);}const merged=WIDTHS[0]+WIDTHS[1]+WIDTHS[2]+WIDTHS[3],x=MARGIN;for(let c=0,xx=x;c<6;c++){box(pageFrame,xx,y,WIDTHS[c],30,COLORS.gray);xx+=WIDTHS[c];}label(pageFrame,x,y,merged,30,`COMPANY MOVE · ${e.location||''}`,{size:9,bold:true,align:'CENTER',vertical:'CENTER'});label(pageFrame,x+merged,y,WIDTHS[4],30,`${timing(e.start)}–${timing(e.end)}`,{size:9,bold:true,align:'CENTER',vertical:'CENTER'});label(pageFrame,x+merged+WIDTHS[4],y,WIDTHS[5],30,'Move to next setup',{size:9,bold:true,vertical:'CENTER'});y+=30;
+      }else if(['Lunch','Camera Wrap','Crew Out'].includes(e.kind)){const x=MARGIN+WIDTHS[0]+WIDTHS[1]+WIDTHS[2]+WIDTHS[3];label(pageFrame,x,y,WIDTHS[4],24,`${timing(e.start)}${e.start===e.end?'':`–${timing(e.end)}`}`,{size:9,bold:true,align:'CENTER'});label(pageFrame,x+WIDTHS[4],y,WIDTHS[5],24,e.kind,{size:9,bold:true});y+=24;}
+    }
+    footer();
+  }
+  await figma.clientStorage.setAsync('filmbrainSchedulePage','FilmBrain Schedule');
+  return {pageCount:pageNo,matchedFrames:matched.size};
+}
+
+figma.ui.onmessage=async msg=>{
+  try{
+    if(msg.type==='scan'){
+      const page=figma.currentPage;await page.loadAsync();
+      const frames=frameCandidates(page).filter(n=>shotIds(n.name).length).map(n=>({name:n.name,ids:shotIds(n.name)}));
+      figma.ui.postMessage({type:'scan-result',frames,sourcePage:page.name});return;
+    }
+    if(msg.type==='generate'){
+      if(!msg.payload?.days?.length)throw new Error('Add at least one shot-list or storyboard file first.');
+      const result=await renderPages(msg.payload);figma.ui.postMessage({type:'built',...result});figma.notify(`FilmBrain created ${result.pageCount} schedule page(s).`);return;
+    }
+    if(msg.type==='export-pages'){
+      const page=figma.root.children.find(p=>p.name==='FilmBrain Schedule');if(!page)throw new Error('Build the FilmBrain schedule first.');await page.loadAsync();
+      const frames=page.children.filter(n=>n.type==='FRAME'&&n.name.startsWith('Schedule Page'));
+      for(let i=0;i<frames.length;i++){const bytes=await frames[i].exportAsync({format:'PNG',constraint:{type:'WIDTH',value:1320}});figma.ui.postMessage({type:'page-image',name:frames[i].name,index:i,bytes});}
+      figma.ui.postMessage({type:'export-done',count:frames.length});return;
+    }
+  }catch(err){figma.ui.postMessage({type:'error',message:err.message||String(err)});figma.notify(err.message||'FilmBrain could not complete that action.',{error:true});}
+};
