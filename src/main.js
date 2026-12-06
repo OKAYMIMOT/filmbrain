@@ -95,14 +95,18 @@ async function sliceStoryboardImage(filePath) {
     worker = await createWorker('eng');
     const out = [];
     for (const p of panels) {
-      let shotId = '';
+      let shotId = '', caption = '';
       try {
         const header = p.crop.crop({ x: 0, y: 0, width: Math.min(p.w, Math.max(80, Math.round(p.w * 0.45))), height: Math.min(p.h, Math.max(36, Math.round(p.h * 0.18))) });
-        const { data: { text } } = await worker.recognize(header.toPNG());
-        const m = String(text || '').match(/\b(\d{1,3}[A-Z]?[-.\s]\d{1,3}[A-Z]?)\b/i);
+        const { data: { text: hText } } = await worker.recognize(header.toPNG());
+        const m = String(hText || '').match(/\b(\d{1,3}[A-Z]?[-.\s]\d{1,3}[A-Z]?)\b/i);
         if (m) shotId = m[1].replace(/[.\s]+/g, '-').toUpperCase();
+        const footerY = Math.max(0, Math.round(p.h * 0.72));
+        const footer = p.crop.crop({ x: 0, y: footerY, width: p.w, height: Math.max(24, p.h - footerY) });
+        const { data: { text: fText } } = await worker.recognize(footer.toPNG());
+        caption = String(fText || '').replace(/\s+/g, ' ').trim();
       } catch {}
-      out.push({ shotId, dataUrl: p.crop.toDataURL() });
+      out.push({ shotId, caption, dataUrl: p.crop.toDataURL() });
     }
     return out;
   } catch {
@@ -291,23 +295,33 @@ const loadScenes = () => db.prepare("SELECT s.*,d.kind source_kind,d.name source
   else {r=schedule(sc,o);const els=elsByScene(),scMap=new Map(sc.map(s=>[String(s.number),s]));r.days.forEach(d=>{d.timing=estimateDayTiming(d.scenes.map(n=>scMap.get(String(n))).filter(Boolean),els)})}
   const loosePanels = JSON.parse(db.prepare("SELECT value FROM settings WHERE key='loose_board_panels'").get()?.value || '[]');
   if (loosePanels.length) {
+    const words = s => new Set(String(s || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(w => w.length > 2));
     const byId = new Map();
-    const unmatched = [];
+    const pool = [];
     for (const p of loosePanels) {
-      const item = typeof p === 'string' ? { shotId: '', dataUrl: p } : p;
+      const item = typeof p === 'string' ? { shotId: '', caption: '', dataUrl: p } : p;
       if (item.shotId && !byId.has(item.shotId)) byId.set(item.shotId, item.dataUrl);
-      else if (item.dataUrl) unmatched.push(item.dataUrl);
+      else if (item.dataUrl) pool.push({ ...item, used: false, words: words(item.caption) });
     }
-    let pIdx = 0;
     for (const d of r.days || []) {
       for (const ev of d.events || []) {
         if (ev.kind !== 'SHOOT') continue;
         for (const sc of ev.scenes || []) {
+          const scWords = words(`${sc.heading || ''} ${(sc.frames || []).map(f => f.description || '').join(' ')}`);
           for (const fr of sc.frames || []) {
             if (fr.imageDataUrl) continue;
             const key = String(fr.id || '').trim().replace(/[.\s]+/g, '-').toUpperCase();
-            if (key && byId.has(key)) fr.imageDataUrl = byId.get(key);
-            else if (pIdx < unmatched.length) fr.imageDataUrl = unmatched[pIdx++];
+            if (key && byId.has(key)) { fr.imageDataUrl = byId.get(key); continue; }
+            let best = null, bestScore = 0;
+            for (const cand of pool) {
+              if (cand.used || !cand.words.size) continue;
+              let score = 0;
+              for (const w of scWords) if (cand.words.has(w)) score++;
+              if (score > bestScore) { bestScore = score; best = cand; }
+            }
+            if (best && bestScore >= 2) { best.used = true; fr.imageDataUrl = best.dataUrl; continue; }
+            const next = pool.find(c => !c.used);
+            if (next) { next.used = true; fr.imageDataUrl = next.dataUrl; }
           }
         }
       }
