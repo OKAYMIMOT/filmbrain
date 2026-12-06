@@ -1,5 +1,5 @@
 const { app, BrowserWindow, ipcMain, safeStorage, shell } = require('electron'); const path = require('path'), fs = require('fs');
-const open = require('./db'), ai = require('./ai'), rules = require('./rules'), { ingest, figmaStoryboardUrl } = require('./ingest'), { parseScript } = require('./script');
+const open = require('./db'), ai = require('./ai'), rules = require('./rules'), { ingest, figmaStoryboardUrl, refreshHtmlDocument } = require('./ingest'), { parseScript } = require('./script');
 const google = require('./google');
 const { parseStoryboard, isStoryboard, namedImageShot, attachWorkbookImages } = require('./production_input');
 const { scenesFromSchedule, buildDaysFromSchedule } = require('./schedule_import');
@@ -70,7 +70,8 @@ ipcMain.handle('reclassify', wrap((id, kind) => db.prepare("UPDATE documents SET
 ipcMain.handle('reject', wrap(id => db.prepare("UPDATE documents SET status='rejected' WHERE id=?").run(id) && true));
 // Approving a script parses it into scenes (deterministic), then proposes elements via AI.
 ipcMain.handle('approve', wrap(async id => {
-  const d = db.prepare('SELECT * FROM documents WHERE id=?').get(id);
+  let d = await refreshHtmlDocument(db, db.prepare('SELECT * FROM documents WHERE id=?').get(id));
+  if (!d) throw new Error('Document not found.');
   if (d.schedule_json) {
     const items = scenesFromSchedule(JSON.parse(d.schedule_json));
     const ins = db.prepare('INSERT INTO scenes(doc_id,number,heading,int_ext,location,tod,body,characters,eighths,day_hint,frames,requirements) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(doc_id,number) DO UPDATE SET heading=excluded.heading,int_ext=excluded.int_ext,location=excluded.location,tod=excluded.tod,body=excluded.body,characters=excluded.characters,day_hint=excluded.day_hint,frames=excluded.frames,requirements=excluded.requirements,version=version+1');

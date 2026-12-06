@@ -4,7 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const initSqlJs = require('sql.js');
 const open = require('./db');
-const { ingest } = require('./ingest');
+const { ingest, figmaStoryboardUrl, refreshHtmlDocument } = require('./ingest');
 const { scenesFromSchedule, buildDaysFromSchedule } = require('./schedule_import');
 const { makeRows } = require('./google');
 const { buildScheduleWorkbook } = require('./schedule_xlsx');
@@ -95,6 +95,16 @@ async function run() {
     assert.ok(html.includes('SOURCE TIMES IMPORTED'));
     assert.ok(html.includes('5:45P–6:30P'));
     assert.ok((await buildScheduleWorkbook(days)).length > 0);
+
+    const htmlFile = path.join(directory, 'STORYBOARDS 2.0.html');
+    fs.writeFileSync(htmlFile, '<iframe src="https://embed.figma.com/proto/board-id/Storyboard"></iframe><p>Travis Hanour</p>');
+    const htmlResult = await ingest(db, undefined, htmlFile, {});
+    db.prepare('UPDATE documents SET text=? WHERE id=?').run('- Travis Hanour', htmlResult.id);
+    const staleDocument = db.prepare('SELECT * FROM documents WHERE id=?').get(htmlResult.id);
+    const refreshedHtml = await refreshHtmlDocument(db, staleDocument);
+    assert.ok(figmaStoryboardUrl(refreshedHtml.text), 'approving a stale Figma HTML record refreshes its embedded prototype URL');
+    assert.ok(figmaStoryboardUrl(db.prepare('SELECT text FROM documents WHERE id=?').get(htmlResult.id).text));
+
     console.log('Desktop ingestion preserves ROP schedule timings and matches storyboard frames');
   } finally {
     db.close();

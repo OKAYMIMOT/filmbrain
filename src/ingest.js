@@ -11,6 +11,13 @@ function extractHtmlText(html) {
   return `${figma ? `__FIGMA_STORYBOARD_URL__\t${figma}\n` : ''}${visible}`;
 }
 const figmaStoryboardUrl = text => String(text || '').match(/^__FIGMA_STORYBOARD_URL__\t(.+)$/m)?.[1] || '';
+async function refreshHtmlDocument(db, document) {
+  const ext = path.extname(document?.path || '').toLowerCase();
+  if (!['.html', '.htm'].includes(ext) || figmaStoryboardUrl(document.text) || !document.path || !fs.existsSync(document.path)) return document;
+  const text = await extractText(document.path);
+  if (text !== document.text) db.prepare('UPDATE documents SET text=? WHERE id=?').run(text, document.id);
+  return { ...document, text };
+}
 async function extractPdf(file, pdfParse = require('pdf-parse')) {
   let currentDay = '';
   const pages = [];
@@ -97,4 +104,4 @@ async function ingest(db, key, file, ai, options = {}) {
   db.prepare('INSERT INTO history(action,detail) VALUES(?,?)').run('ingest', `${name} -> ${c.kind} (${c.confidence})`);
   return { id, duplicate: false };
 }
-module.exports = { ingest, extractText, extractPdf, extractHtmlText, figmaStoryboardUrl };
+module.exports = { ingest, extractText, extractPdf, extractHtmlText, figmaStoryboardUrl, refreshHtmlDocument };
