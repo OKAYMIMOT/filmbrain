@@ -71,7 +71,7 @@ async function renderPages(payload){
     if(payload.info?.logoBytes){const logo=figma.createRectangle();logo.name='Project logo';logo.x=485;logo.y=22;logo.resize(230,42);logo.fills=[{type:'IMAGE',scaleMode:'FIT',imageHash:figma.createImage(new Uint8Array(payload.info.logoBytes)).hash}];pageFrame.appendChild(logo);}
     else label(pageFrame,350,18,500,48,payload.info?.title||'FILMBRAIN SHOOT SCHEDULE',{size:17,bold:true,align:'CENTER',vertical:'CENTER'});
     const imported=day.timingSource==='imported';
-    const sourceLabel=imported?`SOURCE TIMES IMPORTED${day.warnings?.length?` · ${day.warnings.length} SOURCE WARNING(S)`:''}`:'ESTIMATED TIMINGS · AD REVIEW REQUIRED';
+    const sourceLabel=imported?`SOURCE TIMES IMPORTED${day.warnings?.length?` · ${day.warnings.length} SOURCE WARNING(S)`:''}`:'';
     label(pageFrame,MARGIN,66,1260,12,sourceLabel,{size:7,bold:true,color:imported?'#555555':COLORS.red,align:'CENTER',vertical:'CENTER'});
     label(pageFrame,880,16,410,54,`${(day.locations||[]).join(' · ')}\n${payload.info?.address||''}${payload.info?.hospital?`\nNearest Hospital: ${payload.info.hospital}`:''}`,{size:10,bold:true,align:'RIGHT',vertical:'CENTER'});
     box(pageFrame,MARGIN,78,WIDTHS[0]+WIDTHS[1],30,COLORS.white);label(pageFrame,MARGIN,78,WIDTHS[0]+WIDTHS[1],30,'FRAMES',{size:10,bold:true,align:'CENTER',vertical:'CENTER'});

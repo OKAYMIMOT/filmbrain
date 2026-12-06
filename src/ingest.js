@@ -2,14 +2,31 @@ const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const { namedImageShot } = require('./production_input');
 const { parseSchedulePdf } = require('../figma-plugin/rop_schedule');
 const { extractPageImages } = require('./pdf_images');
-function extractHtmlText(html) {
+function extractHtmlText(html, baseDir = '') {
   const figma = [...String(html).matchAll(/<iframe\b[^>]*\bsrc\s*=\s*(["'])(.*?)\1/gi)]
     .map(m => m[2].replace(/&amp;/g, '&'))
     .find(src => /(?:figma\.com|figma\.com\/proto)/i.test(src));
+  const images = [...String(html).matchAll(/<img\b([^>]*)>/gi)].map((m, idx) => {
+    const attrs = m[1];
+    const src = attrs.match(/\bsrc\s*=\s*(["'])(.*?)\1/i)?.[2]?.trim() || '';
+    const alt = attrs.match(/\balt\s*=\s*(["'])(.*?)\1/i)?.[2]?.trim() || '';
+    let dataUrl = /^data:image\//i.test(src) ? src : '';
+    if (!dataUrl && src && baseDir && !/^https?:\/\//i.test(src)) {
+      const resolved = path.resolve(baseDir, src);
+      if (fs.existsSync(resolved)) {
+        const ext = path.extname(resolved).toLowerCase().replace('.', '') || 'png';
+        dataUrl = `data:image/${ext === 'jpg' ? 'jpeg' : ext};base64,${fs.readFileSync(resolved).toString('base64')}`;
+      }
+    }
+    if (!dataUrl) return '';
+    const shotMatch = `${alt} ${src}`.match(/\b(\d{1,3}[A-Z]?[-.\s]\d{1,3}[A-Z]?)\b/i);
+    const key = shotMatch ? shotMatch[1].replace(/[.\s]+/g, '-').toUpperCase() : `IMG_${idx + 1}`;
+    return `__HTML_IMAGE__\t${key}\t${dataUrl}`;
+  }).filter(Boolean).join('\n');
   const visible = String(html).replace(/<script\b[\s\S]*?<\/script>/gi, ' ').replace(/<style\b[\s\S]*?<\/style>/gi, ' ')
     .replace(/<(?:iframe|svg)\b[^>]*>[\s\S]*?<\/(?:iframe|svg)>/gi, ' ')
     .replace(/<[^>]+>/g, ' ').replace(/&nbsp;|&#160;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\s+/g, ' ').trim();
-  return `${figma ? `__FIGMA_STORYBOARD_URL__\t${figma}\n` : ''}${visible}`;
+  return `${figma ? `__FIGMA_STORYBOARD_URL__\t${figma}\n` : ''}${images ? `${images}\n` : ''}${visible}`;
 }
 const figmaStoryboardUrl = text => String(text || '').match(/^__FIGMA_STORYBOARD_URL__\t(.+)$/m)?.[1] || '';
 async function refreshHtmlDocument(db, document) {

@@ -32,7 +32,7 @@ async function run(){
   assert.ok(await zip.file('xl/media/image1_1.png').async('nodebuffer'));
   assert.ok(ws['!cols'].length===6);
   assert.ok(Object.values(ws).some(c=>c?.v==='SCENE REQUIREMENTS'));
-  assert.ok(Object.values(ws).some(c=>String(c?.v||'').includes('ESTIMATED TIMINGS · AD REVIEW REQUIRED')));
+  assert.ok(!Object.values(ws).some(c=>String(c?.v||'').includes('ESTIMATED TIMINGS · AD REVIEW REQUIRED')));
   assert.ok(Object.values(ws).some(c=>c?.v==='BG x25'));
   const rows=XLSX.utils.sheet_to_json(ws,{header:1,defval:''}),lookRow=rows.findIndex(r=>r[2]==='Wardrobe #1')+1,changeRow=rows.findIndex(r=>r[5]==='Wardrobe Change')+1;
   assert.ok(lookRow>0&&changeRow>0,'wardrobe looks appear in the description column and changes in requirements');

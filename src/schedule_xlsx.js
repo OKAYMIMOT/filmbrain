@@ -8,7 +8,7 @@ const range=(start,end)=>{const a=hm(start),b=hm(end);return a==='TBD'&&b==='TBD
 const escXml=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 const dayName=date=>{const d=new Date(`${date}T12:00:00`);return Number.isNaN(+d)?'':d.toLocaleDateString('en-US',{weekday:'long'})};
 const dateLabel=date=>{const d=new Date(`${date}T12:00:00`);return Number.isNaN(+d)?String(date||''):d.toLocaleDateString('en-US',{month:'numeric',day:'numeric',year:'numeric'})};
-const timingStatus=day=>day.timingSource==='imported'?`SOURCE TIMES IMPORTED${day.warnings?.length?` · ${day.warnings.length} SOURCE WARNING(S)`:''}`:'ESTIMATED TIMINGS · AD REVIEW REQUIRED';
+const timingStatus=day=>day.timingSource==='imported'?`SOURCE TIMES IMPORTED${day.warnings?.length?` · ${day.warnings.length} SOURCE WARNING(S)`:''}`:'';
 
 function stylesXml(){
   const fonts=[

@@ -6,6 +6,7 @@
   const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
   })[char]);
+  const cleanText = (value) => String(value ?? '').replace(/\bP\s*-\s*ost\b/gi, 'Post').replace(/\bP\s+ost-game\b/gi, 'Post-game').replace(/\bP\s+ost\b/gi, 'Post').replace(/(\w+)-\s*\n\s*(\w+)/g, '$1-$2').replace(/\s{2,}/g, ' ').trim();
 
   function time(value) {
     const match = String(value || '').match(/^(\d{1,2}):(\d{2})$/);
@@ -32,7 +33,7 @@
   }
 
   function imageFor(frame, artwork) {
-    const image = safeImage(frame.imageDataUrl || (artwork instanceof Map ? artwork.get(frame.id) : artwork?.[frame.id]));
+    const image = safeImage(frame.imageDataUrl || frame.image?.dataUrl || frame.image || frame.imageData?.dataUrl || frame.imageData || frame.thumbnail || (artwork instanceof Map ? artwork.get(frame.id) : artwork?.[frame.id]));
     if (image) return `<img src="${image}" alt="Storyboard frame ${esc(frame.id)}">`;
     return '<span class="image-slot">STORYBOARD IMAGE</span>';
   }
@@ -100,7 +101,7 @@
       const imported = day.timingSource === 'imported';
       const source = imported
         ? `SOURCE TIMES IMPORTED${warnings ? ` · ${warnings} SOURCE WARNING(S)` : ''}`
-        : 'ESTIMATED TIMINGS · AD REVIEW REQUIRED';
+        : '';
       return `<section class="day-page">
         <header class="masthead">
           <div class="meta">DAY: ${esc(day.weekday || 'TBD')}<br>DATE: ${esc(dateLabel(day.date))}<br>DAY: ${esc(day.number)} of ${days.length}</div>
@@ -124,13 +125,13 @@
         .day-page{break-after:page;page-break-after:always}
         .day-page:last-child{break-after:auto;page-break-after:auto}
         .masthead{display:grid;grid-template-columns:23% 45% 32%;align-items:center;min-height:.58in}
-        .meta{font-weight:bold;line-height:1.28}.right{text-align:right}
+        .meta{font-weight:bold;line-height:1.28}.right{text-align:right;word-break:normal;overflow-wrap:break-word}
         .brand{text-align:center;font-size:14pt;font-weight:bold}.brand img{max-width:90%;max-height:.50in;object-fit:contain}
         .source{text-align:center;height:12px;font-size:6pt;font-weight:bold;color:#555}
         .source.estimated{color:#f00}.warnings{color:#8a4b08;font:6pt Arial,sans-serif;padding:0 2px 3px}
         table{width:100%;border-collapse:collapse;table-layout:fixed}
         .c1{width:5%}.c2{width:18%}.c3{width:27%}.c4{width:11%}.c5{width:7%}.c6{width:32%}
-        th,td{border:1px solid #111;padding:2.5px 3px;vertical-align:top;white-space:pre-line}
+        th,td{border:1px solid #111;padding:2.5px 3px;vertical-align:top;white-space:pre-line;word-break:normal;overflow-wrap:break-word}
         th{height:16px;text-align:center;font-weight:bold;font-size:7.5pt}
         tr{break-inside:avoid;page-break-inside:avoid}
         .band td,.move td{background:#ccc;font-weight:bold;text-align:center;vertical-align:middle;border-top:2px solid #111;border-bottom:2px solid #111}

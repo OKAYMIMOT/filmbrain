@@ -11,7 +11,7 @@ const RED={red:1,green:0,blue:0},BLACK={red:0,green:0,blue:0},GRAY={red:0.8,gree
 const setCell=(v,f,r)=>({userEnteredValue:v,...(f?{userEnteredFormat:f}:{}),...(r?.length?{textFormatRuns:r}:{})});
 const hm=t=>{const m=String(t||'').match(/^(\d{1,2}):(\d{2})$/);if(!m||+m[1]>23||+m[2]>59)return'TBD';const h=+m[1];return`${h%12||12}:${m[2]}${h>=12?'P':'A'}`};
 const timeRange=e=>{const start=hm(e.start),end=hm(e.end);return start==='TBD'&&end==='TBD'?'TBD':`${start}–${end}`};
-const timingStatus=day=>day.timingSource==='imported'?`SOURCE TIMES IMPORTED${day.warnings?.length?` · ${day.warnings.length} SOURCE WARNING(S)`:''}`:'ESTIMATED TIMINGS · AD REVIEW REQUIRED';
+const timingStatus=day=>day.timingSource==='imported'?`SOURCE TIMES IMPORTED${day.warnings?.length?` · ${day.warnings.length} SOURCE WARNING(S)`:''}`:'';
 function makeRows(day,info,total){
   const rows=[],styles=[],heights=[],merges=[],rich=[];const add=(v,k,h)=>{rows.push(v);styles.push(k);heights.push(h);return rows.length-1};
   const weekday=day.date?new Date(`${day.date}T12:00:00`).toLocaleDateString('en-US',{weekday:'long'}):'',date=day.date?new Date(`${day.date}T12:00:00`).toLocaleDateString('en-US'):'';
