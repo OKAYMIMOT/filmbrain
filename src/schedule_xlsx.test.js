@@ -17,14 +17,14 @@ async function run(){
   const wb=XLSX.read(bytes,{type:'buffer',cellStyles:true});
   assert.deepStrictEqual(wb.SheetNames,['Day 1','Day 2']);
   const ws=wb.Sheets['Day 1'];
-  assert.ok(ws['!merges'].some(m=>m.s.r===0&&m.s.c===0&&m.e.r===2&&m.e.c===1),'metadata merge matches the template header');
+  assert.ok(ws['!merges'].some(m=>m.s.r===0&&m.s.c===2&&m.e.r===0&&m.e.c===4),'title merge matches the template header');
   const zip=await JSZip.loadAsync(bytes),xml=await zip.file('xl/styles.xml').async('string'),sheetXml=await zip.file('xl/worksheets/sheet1.xml').async('string');
-  assert.ok(xml.includes('Times New Roman'));
-  assert.ok(xml.includes('FFD0D0D0'),'grey setup bands');
+  assert.ok(xml.includes('Rockwell'));
+  assert.ok(xml.includes('FFCCCCCC'),'grey setup bands');
   assert.ok(xml.includes('FFFF0000'),'red shoot timing');
   assert.ok(xml.includes('FF93C47D'),'green wardrobe callouts');
   assert.ok(sheetXml.includes('orientation="landscape"')&&sheetXml.includes('fitToWidth="1"'),'landscape one-page-wide printing');
-  assert.ok(ws['!cols'].length===5);
+  assert.ok(ws['!cols'].length===6);
   assert.ok(Object.values(ws).some(c=>c?.v==='SCENE REQUIREMENTS'));
   assert.ok(Object.values(ws).some(c=>c?.v==='BG x25'));
   console.log('styled Excel schedule export OK');
