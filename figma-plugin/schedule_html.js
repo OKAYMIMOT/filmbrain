@@ -38,8 +38,7 @@
 
   function imageFor(frame, artwork) {
     const image = safeImage(frame.imageDataUrl || frame.image?.dataUrl || frame.image || frame.imageData?.dataUrl || frame.imageData || frame.thumbnail || (artwork instanceof Map ? artwork.get(frame.id) : artwork?.[frame.id]));
-    if (image) return `<img src="${image}" alt="Storyboard frame ${esc(frame.id)}">`;
-    return '<span class="image-slot">STORYBOARD IMAGE</span>';
+    return image ? `<img src="${image}" alt="Storyboard frame ${esc(frame.id)}">` : '';
   }
 
   function sceneRows(scene, artwork) {
@@ -50,9 +49,11 @@
     const looks = wardrobe.filter((item) => !changes.includes(item));
     const other = requirements.filter((item) => !wardrobe.includes(item));
     const frameIds = frames.map((frame) => frame.id).filter(Boolean);
-    const frameMarkup = frames.length
-      ? frames.map((frame) => `<div class="frame-slot">${imageFor(frame, artwork)}</div>`).join('')
-      : '<div class="frame-slot"><span class="image-slot">STORYBOARD IMAGE</span></div>';
+    const frameMarkup = frames
+      .map((frame) => imageFor(frame, artwork))
+      .filter(Boolean)
+      .map((img) => `<div class="frame-slot">${img}</div>`)
+      .join('');
     const description = [
       `<strong>${esc(scene.heading || `Scene ${scene.number || ''}`)}</strong>`,
       ...frames.filter((frame) => frame.description && frame.description !== scene.heading)
@@ -148,9 +149,9 @@
         .frames,.cast{text-align:center}
         .description{text-align:center;vertical-align:middle;font-weight:bold}
         .requirements{vertical-align:top;font-weight:bold}
-        .frame-slot{height:.48in;display:flex;align-items:center;justify-content:center;overflow:hidden}
-        .frame-slot img{max-width:100%;max-height:100%;object-fit:contain}
-        .image-slot{color:#999;border:1px dashed #bbb;font:6pt Arial,sans-serif;padding:4px;text-align:center}
+        .frame-slot{min-height:.88in;max-height:1.25in;display:flex;align-items:center;justify-content:center;overflow:hidden;margin-bottom:4px}
+        .frame-slot:last-child{margin-bottom:0}
+        .frame-slot img{width:100%;height:100%;max-height:1.25in;object-fit:contain;border-radius:2px}
         .wardrobe{background:#93c47d;font-weight:bold;text-align:center;margin:3px -2px 0;padding:2px}.wardrobe-change{background:#b6d7a8;font-weight:bold;text-align:center;margin:3px -2px 0;padding:2px}
         footer{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;margin:6px 4px 0;border-top:1px solid #111;padding-top:3px;font-size:8pt}
         footer span:nth-child(2){text-align:center}footer span:last-child{text-align:right}
