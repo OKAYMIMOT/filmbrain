@@ -84,7 +84,7 @@ async function extractPdf(file, pdfParse = require('pdf-parse')) {
 async function extractText(file) {
   const ext = path.extname(file).toLowerCase();
   if (['.txt', '.fountain', '.md', '.csv', '.tsv', '.eml', '.json'].includes(ext)) return fs.readFileSync(file, 'utf8');
-  if (['.html','.htm'].includes(ext)) return extractHtmlText(fs.readFileSync(file,'utf8'));
+  if (['.html','.htm'].includes(ext)) return extractHtmlText(fs.readFileSync(file,'utf8'), path.dirname(file));
   if (ext === '.fdx') {
     const xml = fs.readFileSync(file, 'utf8');
     const out = [];
