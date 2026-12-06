@@ -49,9 +49,9 @@ Workflow: drop file, rules classify it (AI only if unsure and a key exists), the
 - When a workbook contains a schedule, the plugin keeps its source day assignments and times; it does not replace them with generated timing estimates. Missing source times display as `TBD`.
 - Storyboard-only input still uses heuristic times and the generated pages are marked for AD review.
 - Run `node figma-plugin/rop_schedule.test.js` for the parser and generated-workbook round-trip test.
-- The owner's actual ROP/template workbook is not in this checkout, so its specific conventions still need validation. Figma regeneration also still clears the generated schedule page and can discard manual edits.
-- The Figma PDF importer currently extracts shot rows only; it does not parse source call/SET/SHOOT times. Use the XLSX ROP importer to preserve exact source timing. PDF-based pages are marked as estimated and require AD review.
-- HTML, PDF, and editable XLSX exports use the six-column layout, with the FRAMES heading spanning its ID and artwork columns. Storyboard XLSX image anchors are matched to shot IDs in the same or preceding row; loose image files must carry a scene-shot ID in the filename (for example `1-1.jpg`). Matched artwork is embedded in desktop HTML/PDF/XLSX and Figma page/HTML exports. The Figma plugin can also export ID-matched frame screenshots to a user-selected folder with ID-based filenames and places the same captures on generated schedule pages. Google Sheets does not embed images. PDF input extracts shot text but not embedded artwork. Missing times stay `TBD`; imported versus estimated timing is labeled. Desktop import accepts PDF, DOCX, XLS/XLSX/XLSM, CSV/TSV, TXT/Fountain/FDX/Markdown/EML/JSON/HTML, and PNG/JPG/WebP. PDF and DOCX images are not extracted; images without explicit IDs are never auto-assigned.
+- The supplied TaylorMade PDF sample was parsed and its source scenes/timings were verified; its paired XLSX has image-only pages rather than cell text. The PDF sample is outside this checkout, and the live Figma rendering still needs validation with the development plugin. Figma regeneration also still clears the generated schedule page and can discard manual edits.
+- The Figma PDF importer recognizes the supplied ROP-style layout, preserving numbered and unnumbered scene rows and source call/SET/SHOOT, meal, move, and wrap times. Conventional shot-list PDFs remain supported; schedule PDFs with no recognizable ROP layout fall back to shot-list parsing and estimated timings.
+- HTML, PDF, and editable XLSX exports use the six-column layout, with the FRAMES heading spanning its ID and artwork columns. Storyboard XLSX image anchors are matched to shot IDs in the same or preceding row; loose image files must carry a scene-shot ID in the filename (for example `1-1.jpg`). Matched artwork is embedded in desktop HTML/PDF/XLSX and Figma page/HTML exports. The Figma plugin can also export ID-matched frame screenshots to a user-selected folder with ID-based filenames and places the same captures on generated schedule pages. Google Sheets does not embed images. PDF input extracts schedule text but not embedded artwork. Image-only XLSX sheets are preserved as page images by workbook import but cannot be parsed into schedule rows. Missing times stay `TBD`; imported versus estimated timing is labeled. Desktop import accepts PDF, DOCX, XLS/XLSX/XLSM, CSV/TSV, TXT/Fountain/FDX/Markdown/EML/JSON/HTML, and PNG/JPG/WebP. PDF and DOCX images are not extracted; images without explicit IDs are never auto-assigned.
 - The new schedule HTML/PDF, editable XLSX, Google Sheets layout, and ROP parser tests are included in `npm test`. No real client ROP file was available, so validate the import against the production workbook before relying on its parsing conventions.
 
 ## 5. Research done (rate card)
@@ -109,3 +109,23 @@ All figures are **Los Angeles unless noted**, with 8 hours at straight time, 1.5
 - Research current figures before using them. Rates, permits and laws change. Record source, date and confidence next to every figure.
 - Confirm uncertain labels with the owner. Do not invent rates, dates or legal claims. Compliance output is a prompt for humans, not legal advice.
 - Client scripts and briefs may be confidential. Check NDAs before sending any to an API.
+
+## 10. Session handoff — 2026-12-05
+
+### Work completed
+- In `renderer/index.html`, added startup hydration for saved documents: the renderer calls `fb.docs()`, displays non-rejected files, and shows a saved-file count. The import flow now uses the same file-list renderer.
+- `npm test` passed in the active checkout. After refreshing Electron, the live DOM contained five saved files and the Build button was enabled. `git diff --check -- renderer/index.html` passed.
+
+### Unresolved runtime issue
+- The Electron window still paints as a blank white surface after DevTools is closed, despite the renderer DOM loading and showing the saved files. No app JavaScript exception was observed; DevTools showed Electron's development CSP warning. The schedule was not built through the UI, so end-to-end schedule creation and exports remain unverified. Do not apply a speculative GPU workaround without confirming the cause.
+
+### Workspace and launch status
+- The active checkout for this session was `C:\Users\miles\.copilot\chats\5c97096d-6b3c-4a3e-b1ec-931df69357b7\filmbrain`, branch `main`. It has multiple uncommitted changes from prior work; preserve them.
+- The user explicitly requested `cd C:\Users\miles\filmbrain` followed by `npm start`. That separate path exists and its `package.json` has `"start": "electron ."`, but the command was **not run in that directory**. An attempt to open Command Prompt through Computer Use was blocked. Do not claim that the requested launch was completed.
+- The Electron process from the active checkout was still running (PID 39764) when last checked, but its window was blank. No Figma or Google Sheets actions were taken. Application-code changes remain uncommitted and unpushed; this handoff file is being saved separately for the next session.
+- A prior integration commit `dc274312ce81a952f272a2d10fb1ba2e31652a94` exists on `copilot/rop-pdf-schedule-import`; it is separate from the dirty `main` checkout.
+
+### Next actions
+1. Follow the user's requested launch path, `C:\Users\miles\filmbrain`, and confirm which checkout is being tested before editing or committing anything.
+2. Resolve the visible blank-renderer issue before claiming the app is ready. Once the UI paints, build the local schedule and verify imported source timings and exports.
+3. Keep the existing dirty worktree intact; commit/push only with the intended branch and scope clear.
