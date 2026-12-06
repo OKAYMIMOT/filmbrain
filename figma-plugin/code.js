@@ -10,15 +10,18 @@ async function loadFonts(){for(const family of ['Rockwell','Arial']){try{await f
 function box(parent,x,y,w,h,fill=COLORS.white,stroke=COLORS.ink){const n=figma.createRectangle();n.x=x;n.y=y;n.resize(w,h);n.fills=[{type:'SOLID',color:rgb(fill)}];n.strokes=stroke?[{type:'SOLID',color:rgb(stroke)}]:[];n.strokeWeight=1;parent.appendChild(n);return n;}
 function label(parent,x,y,w,h,value,{size=13,bold=false,color=COLORS.ink,align='LEFT',vertical='TOP',font=regularFont}={}){const n=figma.createText();n.fontName=bold?boldFont:font;n.fontSize=size;n.characters=String(value||'');n.fills=[{type:'SOLID',color:rgb(color)}];n.textAlignHorizontal=align;n.textAlignVertical=vertical;n.textAutoResize='HEIGHT';n.x=x+5;n.y=y+4;n.resize(Math.max(8,w-10),Math.max(8,h-8));parent.appendChild(n);return n;}
 function shotIds(text){return [...String(text||'').matchAll(/\b(\d{1,3}[A-Z]?[- ]\d{1,3}[A-Z]?)\b/gi)].map(m=>m[1].replace(' ','-').toUpperCase());}
-function frameCandidates(page){return page.findAll(n=>n.type==='FRAME'||n.type==='COMPONENT'||n.type==='INSTANCE');}
-function chooseFrames(page,ids){const nodes=frameCandidates(page),map=new Map();for(const id of ids){let hit=nodes.filter(n=>shotIds(n.name).includes(id)).sort((a,b)=>(a.width*a.height)-(b.width*b.height))[0];if(!hit){const txt=page.findAll(n=>n.type==='TEXT'&&String(n.characters||'').trim().toUpperCase()===id)[0];let p=txt?.parent;while(p&&p.type!=='FRAME'&&p.type!=='COMPONENT'&&p.type!=='INSTANCE')p=p.parent;hit=p||null;}if(hit)map.set(id,hit);}return map;}
-function timing(t){const [hh,mm]=String(t||'').split(':').map(Number),h=Number.isFinite(hh)?hh:7,m=Number.isFinite(mm)?mm:0;return`${h%12||12}:${String(m).padStart(2,'0')}${h>=12?'P':'A'}`;}
+function isFrameCandidate(node){return ['FRAME','COMPONENT','INSTANCE','GROUP'].includes(node.type)||(node.type==='RECTANGLE'&&Array.isArray(node.fills)&&node.fills.some(fill=>fill.type==='IMAGE'));}
+function frameCandidates(page){return page.findAll(isFrameCandidate);}
+function chooseFrames(page,ids){const nodes=frameCandidates(page),map=new Map();for(const id of ids){let hit=nodes.filter(n=>shotIds(n.name).includes(id)).sort((a,b)=>(a.width*a.height)-(b.width*b.height))[0];if(!hit){const txt=page.findAll(n=>n.type==='TEXT'&&shotIds(n.characters).includes(id))[0];let p=txt?.parent;while(p&&!isFrameCandidate(p))p=p.parent;hit=p||null;}if(hit)map.set(id,hit);}return map;}
+function identifiedFrames(page){const nodes=frameCandidates(page),ids=new Set(nodes.flatMap(node=>shotIds(node.name)));for(const text of page.findAll(node=>node.type==='TEXT')){let parent=text.parent;while(parent&&!isFrameCandidate(parent))parent=parent.parent;if(parent)for(const id of shotIds(text.characters))ids.add(id);}return chooseFrames(page,[...ids]);}
+function timing(t){const match=String(t||'').match(/^(\d{1,2}):(\d{2})$/);if(!match)return'TBD';const h=Number(match[1]),m=Number(match[2]);if(h>23||m>59)return'TBD';return`${h%12||12}:${String(m).padStart(2,'0')}${h>=12?'P':'A'}`;}
+function dateLabel(value){const match=String(value||'').match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);return match?`${Number(match[2])}/${Number(match[3])}/${match[1]}`:value||'TBD';}
 
 async function renderPages(payload){
   const source=figma.currentPage;await source.loadAsync();
   const ids=[...new Set((payload.days||[]).flatMap(d=>(d.events||[]).flatMap(e=>(e.scenes||[]).flatMap(s=>(s.frames||[]).map(f=>f.id)))))];
   const matched=chooseFrames(source,ids),images=new Map();for(const item of payload.artwork||[]){const list=images.get(item.id)||[];list.push(item.bytes);images.set(item.id,list)}
-  for(const [id,node] of matched){try{images.set(id,[await node.exportAsync({format:'PNG',constraint:{type:'WIDTH',value:280}})]);}catch{}}
+  for(const [id,node] of matched){const list=images.get(id)||[];list.push(await node.exportAsync({format:'PNG',constraint:{type:'WIDTH',value:280}}));images.set(id,list);}
   await loadFonts();
   let out=figma.root.children.find(p=>p.name==='FilmBrain Schedule');
   if(!out){out=figma.createPage();out.name='FilmBrain Schedule';}
@@ -26,10 +29,15 @@ async function renderPages(payload){
   let pageNo=0,pageFrame=null,y=0,blocksOnPage=0;
   const startPage=(day,continuation=false)=>{
     pageNo++;pageFrame=figma.createFrame();pageFrame.name=`Schedule Page ${pageNo} · Day ${day.number}`;pageFrame.resize(PAGE_W,PAGE_H);pageFrame.fills=[{type:'SOLID',color:rgb(COLORS.white)}];pageFrame.clipsContent=true;pageFrame.x=(pageNo-1)*(PAGE_W+80);pageFrame.y=0;out.appendChild(pageFrame);
-    label(pageFrame,MARGIN,16,250,54,`DAY: ${day.weekday||''}\nDATE: ${day.date||''}\nDAY: ${day.number} of ${payload.days.length}`,{size:11,bold:true,vertical:'CENTER'});
-    label(pageFrame,350,18,500,48,payload.info?.title||'FILMBRAIN SHOOT SCHEDULE',{size:17,bold:true,align:'CENTER',vertical:'CENTER'});
+    label(pageFrame,MARGIN,16,250,54,`DAY: ${day.weekday||''}\nDATE: ${dateLabel(day.date)}\nDAY: ${day.number} of ${payload.days.length}`,{size:11,bold:true,vertical:'CENTER'});
+    if(payload.info?.logoBytes){const logo=figma.createRectangle();logo.name='Project logo';logo.x=485;logo.y=22;logo.resize(230,42);logo.fills=[{type:'IMAGE',scaleMode:'FIT',imageHash:figma.createImage(new Uint8Array(payload.info.logoBytes)).hash}];pageFrame.appendChild(logo);}
+    else label(pageFrame,350,18,500,48,payload.info?.title||'FILMBRAIN SHOOT SCHEDULE',{size:17,bold:true,align:'CENTER',vertical:'CENTER'});
+    const imported=day.timingSource==='imported';
+    const sourceLabel=imported?`SOURCE TIMES IMPORTED${day.warnings?.length?` · ${day.warnings.length} SOURCE WARNING(S)`:''}`:'ESTIMATED TIMINGS · AD REVIEW REQUIRED';
+    label(pageFrame,MARGIN,66,1260,12,sourceLabel,{size:7,bold:true,color:imported?'#555555':COLORS.red,align:'CENTER',vertical:'CENTER'});
     label(pageFrame,880,16,410,54,`${(day.locations||[]).join(' · ')}\n${payload.info?.address||''}${payload.info?.hospital?`\nNearest Hospital: ${payload.info.hospital}`:''}`,{size:10,bold:true,align:'RIGHT',vertical:'CENTER'});
-    const headers=['FRAMES','','SCENE DESCRIPTION','CAST','TIMES','SCENE REQUIREMENTS'];let x=MARGIN;for(let i=0;i<6;i++){box(pageFrame,x,78,WIDTHS[i],30,COLORS.white);if(headers[i])label(pageFrame,x,78,WIDTHS[i],30,headers[i],{size:10,bold:true,align:'CENTER',vertical:'CENTER'});x+=WIDTHS[i];}
+    box(pageFrame,MARGIN,78,WIDTHS[0]+WIDTHS[1],30,COLORS.white);label(pageFrame,MARGIN,78,WIDTHS[0]+WIDTHS[1],30,'FRAMES',{size:10,bold:true,align:'CENTER',vertical:'CENTER'});
+    const headers=['SCENE DESCRIPTION','CAST','TIMES','SCENE REQUIREMENTS'];let x=MARGIN+WIDTHS[0]+WIDTHS[1];for(let i=0;i<headers.length;i++){box(pageFrame,x,78,WIDTHS[i+2],30,COLORS.white);label(pageFrame,x,78,WIDTHS[i+2],30,headers[i],{size:10,bold:true,align:'CENTER',vertical:'CENTER'});x+=WIDTHS[i+2];}
     const calls=(day.events||[]).filter(e=>['Production Call','Breakfast RTS','General Crew Call'].includes(e.kind));
     if(calls.length){let eX=MARGIN+WIDTHS[0]+WIDTHS[1]+WIDTHS[2]+WIDTHS[3];box(pageFrame,MARGIN,108,WIDTHS.reduce((a,b)=>a+b,0),64,COLORS.white);label(pageFrame,eX,108,WIDTHS[4],64,calls.map(c=>timing(c.start)).join('\n'),{size:11,bold:true,align:'CENTER',vertical:'CENTER'});label(pageFrame,eX+WIDTHS[4],108,WIDTHS[5],64,calls.map(c=>c.kind).join('\n'),{size:11,bold:true,vertical:'CENTER'});}
     y=calls.length?172:108;blocksOnPage=0;
@@ -52,10 +60,11 @@ async function renderPages(payload){
           for(let c=0;c<6;c++)box(pageFrame,xs[c],y,WIDTHS[c],h,COLORS.white);
           const frameIds=(s.frames||[]).map(f=>f.id).filter(Boolean);label(pageFrame,xs[0],y,WIDTHS[0],h,frameIds.join('\n'),{size:8,bold:true,align:'CENTER',vertical:'CENTER'});
           const imageEntries=frameIds.flatMap(id=>(images.get(id)||[]).map(bytes=>({id,bytes})));if(!imageEntries.length)label(pageFrame,xs[1]+8,y+8,WIDTHS[1]-16,h-16,'STORYBOARD IMAGE\nDROP ZONE',{size:9,bold:true,color:'#888888',align:'CENTER',vertical:'CENTER'});for(let j=0;j<imageEntries.length;j++){const entry=imageEntries[j],im=figma.createImage(entry.bytes);const r=figma.createRectangle();r.name=`Storyboard ${entry.id}`;r.x=xs[1]+8+(j%2)*110;r.y=y+8+Math.floor(j/2)*64;r.resize(104,58);r.fills=[{type:'IMAGE',scaleMode:'FIT',imageHash:im.hash}];r.strokes=[{type:'SOLID',color:rgb('#CCCCCC')}];r.strokeWeight=0.5;pageFrame.appendChild(r);}
-          label(pageFrame,xs[2],y,WIDTHS[2],h,`${s.heading||`Scene ${s.number||''}`}\n${(s.frames||[]).map(f=>f.description&&f.description!==s.heading?f.description:'').filter(Boolean).join('\n')}`,{size:10,bold:true,align:'CENTER',vertical:'CENTER'});
+          const descriptionHeight=h-(looks.length?20:0);
+          label(pageFrame,xs[2],y,WIDTHS[2],descriptionHeight,`${s.heading||`Scene ${s.number||''}`}\n${(s.frames||[]).map(f=>f.description&&f.description!==s.heading?f.description:'').filter(Boolean).join('\n')}`,{size:10,bold:true,align:'CENTER',vertical:'CENTER'});
           label(pageFrame,xs[3],y,WIDTHS[3],h,(s.characters||[]).join('\n'),{size:10,bold:true,align:'CENTER',vertical:'CENTER'});
           label(pageFrame,xs[5],y,WIDTHS[5],h,other,{size:9,bold:true,vertical:'TOP'});
-          if(looks.length){box(pageFrame,xs[5],y+h-(changes.length?40:20),WIDTHS[5],20,COLORS.green,null);label(pageFrame,xs[5],y+h-(changes.length?40:20),WIDTHS[5],20,looks.join(' / '),{size:9,bold:true,align:'CENTER',vertical:'CENTER'});}if(changes.length){box(pageFrame,xs[5],y+h-20,WIDTHS[5],20,COLORS.pale,null);label(pageFrame,xs[5],y+h-20,WIDTHS[5],20,changes.join(' / '),{size:9,bold:true,align:'CENTER',vertical:'CENTER'});}
+          if(looks.length){box(pageFrame,xs[2],y+h-20,WIDTHS[2],20,COLORS.green,null);label(pageFrame,xs[2],y+h-20,WIDTHS[2],20,looks.join(' / '),{size:9,bold:true,align:'CENTER',vertical:'CENTER'});}if(changes.length){box(pageFrame,xs[5],y+h-20,WIDTHS[5],20,COLORS.green,null);label(pageFrame,xs[5],y+h-20,WIDTHS[5],20,changes.join(' / '),{size:9,bold:true,align:'CENTER',vertical:'CENTER'});}
           y+=h;
         }
         blocksOnPage++;
@@ -74,8 +83,10 @@ figma.ui.onmessage=async msg=>{
   try{
     if(msg.type==='scan'){
       const page=figma.currentPage;await page.loadAsync();
-      const frames=frameCandidates(page).filter(n=>shotIds(n.name).length).map(n=>({name:n.name,ids:shotIds(n.name)}));
-      figma.ui.postMessage({type:'scan-result',frames,sourcePage:page.name});return;
+      const matched=identifiedFrames(page);
+      for(const [id,node] of matched){const bytes=await node.exportAsync({format:'PNG',constraint:{type:'WIDTH',value:1200}});figma.ui.postMessage({type:'identified-frame-image',id,bytes});}
+      const frames=[...matched].map(([id,node])=>({name:node.name,ids:[id]}));
+      figma.ui.postMessage({type:'scan-result',frames,imageCount:matched.size,sourcePage:page.name});return;
     }
     if(msg.type==='generate'){
       if(!msg.payload?.days?.length)throw new Error('Add at least one shot-list or storyboard file first.');
@@ -84,7 +95,7 @@ figma.ui.onmessage=async msg=>{
     if(msg.type==='export-pages'){
       const page=figma.root.children.find(p=>p.name==='FilmBrain Schedule');if(!page)throw new Error('Build the FilmBrain schedule first.');await page.loadAsync();
       const frames=page.children.filter(n=>n.type==='FRAME'&&n.name.startsWith('Schedule Page'));
-      for(let i=0;i<frames.length;i++){const bytes=await frames[i].exportAsync({format:'PNG',constraint:{type:'WIDTH',value:1320}});figma.ui.postMessage({type:'page-image',name:frames[i].name,index:i,bytes});}
+      for(let i=0;i<frames.length;i++){const bytes=await frames[i].exportAsync({format:'PNG',constraint:{type:'WIDTH',value:2640}});figma.ui.postMessage({type:'page-image',name:frames[i].name,index:i,bytes});}
       figma.ui.postMessage({type:'export-done',count:frames.length});return;
     }
   }catch(err){figma.ui.postMessage({type:'error',message:err.message||String(err)});figma.notify(err.message||'FilmBrain could not complete that action.',{error:true});}

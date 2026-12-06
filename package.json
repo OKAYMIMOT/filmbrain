@@ -6,7 +6,7 @@
     "start": "electron .",
     "rebuild": "echo No native rebuild needed",
     "director": "node scripts/agent-director.js",
-    "test": "node src/script.test.js && node src/ops.test.js && node src/more.test.js && node src/notes.test.js && node src/risk.test.js && node src/google.test.js && node src/production_input.test.js && node src/schedule_xlsx.test.js"
+    "test": "node src/script.test.js && node src/ops.test.js && node src/more.test.js && node src/notes.test.js && node src/risk.test.js && node src/google.test.js && node src/production_input.test.js && node src/schedule_xlsx.test.js && node figma-plugin/rop_schedule.test.js && node figma-plugin/schedule_html.test.js"
   },
   "dependencies": {
     "mammoth": "^1.8.0",

@@ -1,0 +1,42 @@
+const assert = require('node:assert/strict');
+const { renderScheduleHtml } = require('./schedule_html');
+
+const html = renderScheduleHtml([{
+  number: 1,
+  date: '11/23/2026',
+  weekday: 'Monday',
+  timingSource: 'imported',
+  warnings: ['Camera Wrap: time not provided in source.'],
+  locations: ['Apogee Golf Course'],
+  events: [
+    { kind: 'Production Call', start: '04:30', end: '04:30' },
+    { kind: 'SET', start: '05:30', end: '07:00', location: 'Rory Tips Open / Ball Doc', sceneNumbers: ['6'] },
+    { kind: 'SHOOT', start: '07:00', end: '07:30', location: 'Rory Tips Open / Ball Doc', sceneNumbers: ['6'], scenes: [{
+      number: '6',
+      heading: 'WIDE · DARK ECU SERIES IN SHADE',
+      characters: ['Rory', 'Hero Ball'],
+      frames: [{ id: '6-1' }],
+      requirements: ['Wardrobe #1', 'Wardrobe Change', 'Driver'],
+    }] },
+    { kind: 'Camera Wrap', start: null, end: null },
+  ],
+}], { title: '<TaylorMade>', address: '2103 SW Bridge Rd.', logoDataUrl: 'data:image/png;base64,ZmFrZQ==' });
+
+assert.ok(html.includes('<title>&lt;TaylorMade&gt;</title>'));
+assert.ok(html.includes('DAY: Monday'));
+assert.ok(html.includes('DATE: 11/23/2026'));
+assert.ok(html.includes('SOURCE TIMES IMPORTED'));
+assert.ok(html.includes('data:image/png;base64,ZmFrZQ=='));
+assert.ok(html.includes('Camera Wrap: time not provided in source.'));
+assert.ok(html.includes('4:30A'));
+assert.ok(html.includes('5:30A–7:00A'));
+assert.ok(html.includes('7:00A–7:30A'));
+assert.ok(html.includes('TBD'));
+assert.ok(html.includes('Wardrobe #1'));
+assert.ok(html.includes('Wardrobe Change'));
+assert.ok(html.includes('STORYBOARD IMAGE'));
+assert.ok(html.includes('<th colspan="2">FRAMES</th>'));
+assert.ok(html.includes('<td colspan="4">Rory Tips Open / Ball Doc'));
+assert.ok(!html.includes('<TaylorMade>'));
+assert.ok(html.includes('@page{size:letter landscape'));
+console.log('Schedule HTML matches the six-column reference and preserves source times');

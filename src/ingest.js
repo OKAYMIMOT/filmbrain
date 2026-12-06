@@ -1,4 +1,5 @@
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
+const { namedImageShot } = require('./production_input');
 function extractHtmlText(html) {
   const figma = [...String(html).matchAll(/<iframe\b[^>]*\bsrc\s*=\s*(["'])(.*?)\1/gi)]
     .map(m => m[2].replace(/&amp;/g, '&'))
@@ -11,7 +12,7 @@ function extractHtmlText(html) {
 const figmaStoryboardUrl = text => String(text || '').match(/^__FIGMA_STORYBOARD_URL__\t(.+)$/m)?.[1] || '';
 async function extractText(file) {
   const ext = path.extname(file).toLowerCase();
-  if (['.txt', '.fountain', '.md', '.csv', '.eml', '.json'].includes(ext)) return fs.readFileSync(file, 'utf8');
+  if (['.txt', '.fountain', '.md', '.csv', '.tsv', '.eml', '.json'].includes(ext)) return fs.readFileSync(file, 'utf8');
   if (['.html','.htm'].includes(ext)) return extractHtmlText(fs.readFileSync(file,'utf8'));
   if (ext === '.fdx') {
     const xml = fs.readFileSync(file, 'utf8');
@@ -49,9 +50,12 @@ async function extractText(file) {
     return text;
   }
   if (ext === '.docx') return (await require('mammoth').extractRawText({ path: file })).value;
-  if (['.xlsx', '.xls'].includes(ext)) { const X = require('xlsx'); const wb = X.readFile(file);
+  if (['.xlsx', '.xls', '.xlsm'].includes(ext)) { const X = require('xlsx'); const wb = X.readFile(file);
     return wb.SheetNames.map(n => `## ${n}\n` + X.utils.sheet_to_csv(wb.Sheets[n])).join('\n'); }
-  if (['.png', '.jpg', '.jpeg', '.webp'].includes(ext)) return ''; // image analysis arrives in Phase 4 (vision)
+  if (['.png', '.jpg', '.jpeg', '.webp'].includes(ext)) {
+    const shot=namedImageShot(file);
+    return shot?`__SHOT__\t${shot}\t\t\t\t\t`:'';
+  }
   throw new Error(`Unsupported file type: ${ext}`);
 }
 async function ingest(db, key, file, ai) {

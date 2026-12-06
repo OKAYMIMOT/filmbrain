@@ -1,7 +1,7 @@
-const { app, BrowserWindow, ipcMain, safeStorage, shell } = require('electron'); const path = require('path');
+const { app, BrowserWindow, ipcMain, safeStorage, shell } = require('electron'); const path = require('path'), fs = require('fs');
 const open = require('./db'), ai = require('./ai'), rules = require('./rules'), { ingest, figmaStoryboardUrl } = require('./ingest'), { parseScript } = require('./script');
 const google = require('./google');
-const { parseStoryboard, isStoryboard } = require('./production_input');
+const { parseStoryboard, isStoryboard, namedImageShot, attachWorkbookImages } = require('./production_input');
 const hybrid = { classify: async (k, n, t) => { const r = rules.classify(n, t); if (!k || r.confidence >= 0.8) return r; try { return await ai.classify(k, n, t); } catch { return r; } } };
 let db; const key = () => {
   if (process.env.ANTHROPIC_API_KEY) return process.env.ANTHROPIC_API_KEY;
@@ -70,7 +70,15 @@ ipcMain.handle('approve', wrap(async id => {
     return true;
   }
   if (d.kind === 'storyboard' || isStoryboard(d.name,d.text)) {
-    const items=parseStoryboard(d.text,d.name); if(!items.length) throw new Error('No storyboard scene/shot rows found. Expected rows such as 1-1 or 12-3.');
+    let items=parseStoryboard(d.text,d.name);
+    if(!items.length)throw new Error('No scene/shot IDs could be matched. Use IDs such as 1-1 in the storyboard rows, or name each loose image with its matching ID (for example 1-1.jpg).');
+    const ext=path.extname(d.path||'').toLowerCase();
+    if(['.xlsx','.xlsm'].includes(ext))items=await attachWorkbookImages(d.path,items);
+    if(['.png','.jpg','.jpeg','.webp'].includes(ext)){
+      const shot=namedImageShot(d.name),mime={'.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp'}[ext];
+      const frame=items.flatMap(scene=>scene.frames).find(item=>item.id===shot);
+      if(frame)frame.imageDataUrl=`data:${mime};base64,${fs.readFileSync(d.path).toString('base64')}`;
+    }
     if(d.kind!=='storyboard') db.prepare("UPDATE documents SET kind='storyboard',stage='pre-production' WHERE id=?").run(id);
     const ins=db.prepare('INSERT INTO scenes(doc_id,number,heading,int_ext,location,tod,body,characters,eighths,day_hint,frames,requirements) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(doc_id,number) DO UPDATE SET heading=excluded.heading,location=excluded.location,tod=excluded.tod,body=excluded.body,characters=excluded.characters,day_hint=excluded.day_hint,frames=excluded.frames,requirements=excluded.requirements,version=version+1');
     db.transaction(()=>items.forEach(s=>ins.run(id,s.number,s.heading,s.int_ext,s.location,s.tod,s.body,JSON.stringify(s.characters),0,s.day_hint,JSON.stringify(s.frames),JSON.stringify(s.requirements))))();
@@ -133,6 +141,24 @@ ipcMain.handle('exportScheduleXlsx', wrap(async info => {
   const out=path.join(app.getPath('documents'),'FilmBrain_Shooting_Schedule.xlsx');
   const buffer=await buildScheduleWorkbook(days,info||{});fs.writeFileSync(out,buffer);return out;
 }));
+ipcMain.handle('exportScheduleHtml', wrap(async info => {
+  const days=loadDays();
+  if(!days.length)throw new Error('Build a schedule before exporting HTML.');
+  const {renderScheduleHtml}=require('../figma-plugin/schedule_html');
+  const out=path.join(app.getPath('documents'),'FilmBrain_Shooting_Schedule.html');
+  fs.writeFileSync(out,renderScheduleHtml(days,info||{}),'utf8');return out;
+}));
+ipcMain.handle('exportSchedulePdf', wrap(async info => {
+  const days=loadDays();
+  if(!days.length)throw new Error('Build a schedule before exporting the PDF schedule.');
+  const {renderScheduleHtml}=require('../figma-plugin/schedule_html');
+  const html=renderScheduleHtml(days,info||{}),window=new BrowserWindow({show:false});
+  try{
+    await window.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent(html));
+    const pdf=await window.webContents.printToPDF({pageSize:'Letter',landscape:true,printBackground:true,preferCSSPageSize:true,margins:{top:0.28,bottom:0.28,left:0.28,right:0.28}});
+    const out=path.join(app.getPath('documents'),'FilmBrain_Shooting_Schedule.pdf');fs.writeFileSync(out,pdf);return out;
+  }finally{window.destroy();}
+}));
 ipcMain.handle('stage', wrap(() => {
   const have = new Set(db.prepare("SELECT kind FROM documents WHERE status='approved'").all().map(r => r.kind));
   const rows = STAGES.map(s => ({ stage: s, required: REQUIRED[s].map(k => ({ kind: k, have: have.has(k) })) }));
@@ -140,7 +166,6 @@ ipcMain.handle('stage', wrap(() => {
 
 // ---- Phase 2/3: scheduling and call sheets ----
 const { schedule } = require('./scheduler'), { sunTimes } = require('./sun'), { callSheetHTML } = require('./callsheet'), { fetchWeather } = require('./weather'), { estimateDayTiming } = require('./grading');
-const fs = require('fs');
 const db_ready = () => db.exec("CREATE TABLE IF NOT EXISTS shoot_days(id INTEGER PRIMARY KEY, number INTEGER, date TEXT, json TEXT)");
 const loadScenes = () => db.prepare("SELECT s.*,d.kind source_kind,d.name source_name FROM scenes s JOIN documents d ON d.id=s.doc_id WHERE d.status='approved' AND d.kind IN ('script','storyboard') ORDER BY d.id,s.id").all().map(s => ({ ...s, characters: JSON.parse(s.characters || '[]'), frames:JSON.parse(s.frames||'[]'), requirements:JSON.parse(s.requirements||'[]') }));
   ipcMain.handle('schedule', wrap(o => { db_ready(); const sc = loadScenes(); if (!sc.length) throw new Error('Add production attachments and approve them. A screenplay is optional.');

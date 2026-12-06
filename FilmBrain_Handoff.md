@@ -40,8 +40,19 @@ Run: `npm install && npm run rebuild && npm start`. Tests: `npm test` (all pass 
 | `src/shotlist.js` | Starter coverage: master, singles, over-the-shoulder, prop inserts |
 | `src/revisions.js` | Scene diff between script versions, affected shoot days, revision color |
 | `renderer/index.html` | Tabs: Inbox, Scenes, Schedule, Reports, Stage, Settings |
+| `figma-plugin/` | Figma schedule builder; imports ROP workbook event timings and creates editable schedule pages |
 
 Workflow: drop file, rules classify it (AI only if unsure and a key exists), the Inbox shows type and confidence, the user approves or changes the type, an approved script is parsed into scenes, "Break down scenes" proposes elements, the user accepts or removes each, "Build schedule" produces days and warnings, each day can export a draft call sheet PDF, and Reports gives budget, compliance and shot list.
+
+### Figma ROP schedule import
+- `figma-plugin/rop_schedule.js` reads day/date headers, shot IDs, SET/SHOOT blocks, call times, meals, moves and wrap rows from imported XLSX tabs.
+- When a workbook contains a schedule, the plugin keeps its source day assignments and times; it does not replace them with generated timing estimates. Missing source times display as `TBD`.
+- Storyboard-only input still uses heuristic times and the generated pages are marked for AD review.
+- Run `node figma-plugin/rop_schedule.test.js` for the parser and generated-workbook round-trip test.
+- The owner's actual ROP/template workbook is not in this checkout, so its specific conventions still need validation. Figma regeneration also still clears the generated schedule page and can discard manual edits.
+- The Figma PDF importer currently extracts shot rows only; it does not parse source call/SET/SHOOT times. Use the XLSX ROP importer to preserve exact source timing. PDF-based pages are marked as estimated and require AD review.
+- HTML, PDF, and editable XLSX exports use the six-column layout, with the FRAMES heading spanning its ID and artwork columns. Storyboard XLSX image anchors are matched to shot IDs in the same or preceding row; loose image files must carry a scene-shot ID in the filename (for example `1-1.jpg`). Matched artwork is embedded in desktop HTML/PDF/XLSX and Figma page/HTML exports. The Figma plugin can also export ID-matched frame screenshots to a user-selected folder with ID-based filenames and places the same captures on generated schedule pages. Google Sheets does not embed images. PDF input extracts shot text but not embedded artwork. Missing times stay `TBD`; imported versus estimated timing is labeled. Desktop import accepts PDF, DOCX, XLS/XLSX/XLSM, CSV/TSV, TXT/Fountain/FDX/Markdown/EML/JSON/HTML, and PNG/JPG/WebP. PDF and DOCX images are not extracted; images without explicit IDs are never auto-assigned.
+- The new schedule HTML/PDF, editable XLSX, Google Sheets layout, and ROP parser tests are included in `npm test`. No real client ROP file was available, so validate the import against the production workbook before relying on its parsing conventions.
 
 ## 5. Research done (rate card)
 All figures are **Los Angeles unless noted**, with 8 hours at straight time, 1.5x for hours 9-12, and 2x after. A 10-hour day is 11 hour-equivalents and a 12-hour day is 14.
