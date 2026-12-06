@@ -40,7 +40,7 @@ async function renderWorkbook(payload){
 
 async function renderPages(payload){
   const source=figma.currentPage;await source.loadAsync();
-  const ids=[...new Set((payload.days||[]).flatMap(d=>(d.events||[]).flatMap(e=>(e.scenes||[]).flatMap(s=>(s.frames||[]).map(f=>f.id)))))];
+  const ids=[...new Set((payload.days||[]).flatMap(d=>(d.events||[]).flatMap(e=>(e.scenes||[]).flatMap(s=>(s.frames||[]).map(f=>f.id))))).filter(Boolean)];
   const matched=chooseFrames(source,ids),images=new Map();for(const item of payload.artwork||[]){const list=images.get(item.id)||[];list.push(item.bytes);images.set(item.id,list)}
   for(const [id,node] of matched){const list=images.get(id)||[];list.push(await node.exportAsync({format:'PNG',constraint:{type:'WIDTH',value:280}}));images.set(id,list);}
   await loadFonts();
