@@ -61,8 +61,21 @@ function xmlItems(text,tag){return [...String(text||'').matchAll(new RegExp(`<${
 function styleColor(fragment,tag){const a=xmlAttrs(String(fragment||'').match(new RegExp(`<${tag}\\b([^>]*)`))?.[1]||'');if(a.rgb)return`#${a.rgb.slice(-6)}`;if(a.indexed==='64'||a.theme==='1')return'#111111';return null}
 function parseWorkbookStyles(xml){
   const fonts=xmlItems(xmlBlock(xml,'fonts'),'font').map(x=>({family:xmlAttrs(x.inner.match(/<name\b([^>]*)/)?.[1]||'').val||'Rockwell',size:Number(xmlAttrs(x.inner.match(/<sz\b([^>]*)/)?.[1]||'').val)||12,bold:/<b\b[^>]*\/?\s*>/.test(x.inner),italic:/<i\b[^>]*\/?\s*>/.test(x.inner),color:styleColor(x.inner,'color')||'#111111'}));
-  const fills=xmlItems(xmlBlock(xml,'fills'),'fill').map(x=>styleColor(x.inner,'fgColor')||'#FFFFFF'),xfs=xmlItems(xmlBlock(xml,'cellXfs'),'xf');
-  return xfs.map(x=>{const a=x.attrs,alignment=xmlAttrs(x.inner.match(/<alignment\b([^>]*)/)?.[1]||'');return{font:fonts[Number(a.fontId)||0]||fonts[0],fill:fills[Number(a.fillId)||0]||'#FFFFFF',align:alignment.horizontal==='center'?'CENTER':alignment.horizontal==='right'?'RIGHT':'LEFT',vertical:alignment.vertical==='center'?'CENTER':alignment.vertical==='bottom'?'BOTTOM':'TOP',wrap:alignment.wrapText!=='0',border:Number(a.borderId||0)>0}})
+  const fills=xmlItems(xmlBlock(xml,'fills'),'fill').map(x=>styleColor(x.inner,'fgColor')||'#FFFFFF');
+  const borders=xmlItems(xmlBlock(xml,'borders'),'border').map(x=>{
+    const edge=side=>{
+      const attrs=xmlAttrs(x.inner.match(new RegExp(`<${side}\\b([^>]*)`))?.[1]||'');
+      const content=x.inner.match(new RegExp(`<${side}\\b[^>]*>([\\s\\S]*?)<\\/${side}>`))?.[1]||'';
+      const weight=({hair:0.5,thin:1,medium:2,thick:3,double:2})[attrs.style]||0;
+      return{weight,color:styleColor(content,'color')||'#111111'};
+    };
+    return{left:edge('left'),right:edge('right'),top:edge('top'),bottom:edge('bottom')};
+  });
+  const xfs=xmlItems(xmlBlock(xml,'cellXfs'),'xf');
+  return xfs.map(x=>{
+    const a=x.attrs,alignment=xmlAttrs(x.inner.match(/<alignment\b([^>]*)/)?.[1]||'');
+    return{font:fonts[Number(a.fontId)||0]||fonts[0],fill:fills[Number(a.fillId)||0]||'#FFFFFF',align:alignment.horizontal==='center'?'CENTER':alignment.horizontal==='right'?'RIGHT':'LEFT',vertical:alignment.vertical==='center'?'CENTER':alignment.vertical==='bottom'?'BOTTOM':'TOP',wrap:alignment.wrapText!=='0',border:borders[Number(a.borderId)||0]||{}};
+  });
 }
 async function buildWorkbookImport(file,wb,ab){
   const zip=await JSZip.loadAsync(ab),styleXml=await zip.file('xl/styles.xml')?.async('string')||'',styles=parseWorkbookStyles(styleXml),sheets=[];

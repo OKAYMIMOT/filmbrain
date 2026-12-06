@@ -16,14 +16,34 @@ function stylesXml(){
     '<font><b/><sz val="8"/><name val="Rockwell"/><color rgb="FF000000"/></font>',
     '<font><b/><sz val="8"/><name val="Rockwell"/><color rgb="FFFF0000"/></font>',
     '<font><b/><sz val="14"/><name val="Rockwell"/><color rgb="FF000000"/></font>',
-    '<font><i/><sz val="8"/><name val="Rockwell"/><color rgb="FF000000"/></font>'
+    '<font><i/><sz val="8"/><name val="Rockwell"/><color rgb="FF000000"/></font>',
+    '<font><sz val="8"/><name val="Rockwell"/><color rgb="FFFF0000"/></font>'
   ].join('');
   const fills=['<fill><patternFill patternType="none"/></fill>','<fill><patternFill patternType="gray125"/></fill>','<fill><patternFill patternType="solid"><fgColor rgb="FFCCCCCC"/><bgColor indexed="64"/></patternFill></fill>','<fill><patternFill patternType="solid"><fgColor rgb="FF93C47D"/><bgColor indexed="64"/></patternFill></fill>','<fill><patternFill patternType="solid"><fgColor rgb="FFB6D7A8"/><bgColor indexed="64"/></patternFill></fill>'].join('');
   const edge='<color rgb="FF000000"/>',thin=`<left style="thin">${edge}</left><right style="thin">${edge}</right><top style="thin">${edge}</top><bottom style="thin">${edge}</bottom>`,strong=`<left style="medium">${edge}</left><right style="medium">${edge}</right><top style="medium">${edge}</top><bottom style="medium">${edge}</bottom>`;
   const borders=['<border><left/><right/><top/><bottom/><diagonal/></border>',`<border>${thin}<diagonal/></border>`,`<border>${strong}<diagonal/></border>`].join('');
   const xf=(font=0,fill=0,border=1,align='vertical="center" wrapText="1"')=>`<xf numFmtId="0" fontId="${font}" fillId="${fill}" borderId="${border}" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment ${align}/></xf>`;
-  const xfs=[xf(0,0,1,'vertical="center" wrapText="1"'),xf(1,0,1,'horizontal="center" vertical="center" wrapText="1"'),xf(1,0,0,'horizontal="left" vertical="center" wrapText="1"'),xf(3,0,0,'horizontal="center" vertical="center"'),xf(1,2,2,'horizontal="center" vertical="center" wrapText="1"'),xf(1,2,2,'horizontal="center" vertical="center" wrapText="1"'),xf(2,2,2,'horizontal="center" vertical="center" wrapText="1"'),xf(0,0,1,'horizontal="right" vertical="center" wrapText="1"'),xf(0,0,1,'horizontal="left" vertical="top" wrapText="1"'),xf(1,0,1,'horizontal="center" vertical="top" wrapText="1"'),xf(0,0,1,'horizontal="center" vertical="top" wrapText="1"'),xf(1,0,1,'horizontal="center" vertical="center" wrapText="1"'),xf(1,0,1,'horizontal="left" vertical="top" wrapText="1"'),xf(1,3,1,'horizontal="center" vertical="center" wrapText="1"'),xf(1,3,1,'horizontal="center" vertical="center" wrapText="1"'),xf(1,3,1,'horizontal="center" vertical="center" wrapText="1"')].join('');
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="5">${fonts}</fonts><fills count="5">${fills}</fills><borders count="3">${borders}</borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="16">${xfs}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+  const xfs=[
+    xf(0,0,1,'vertical="center" wrapText="1"'),
+    xf(1,0,1,'horizontal="center" vertical="center" wrapText="1"'),
+    xf(1,0,0,'horizontal="left" vertical="center" wrapText="1"'),
+    xf(3,0,0,'horizontal="center" vertical="center"'),
+    xf(1,2,2,'horizontal="center" vertical="center" wrapText="1"'),
+    xf(1,2,2,'horizontal="center" vertical="center" wrapText="1"'),
+    xf(2,2,2,'horizontal="center" vertical="center" wrapText="1"'),
+    xf(0,0,1,'horizontal="right" vertical="center" wrapText="1"'),
+    xf(0,0,1,'horizontal="left" vertical="top" wrapText="1"'),
+    xf(1,0,1,'horizontal="center" vertical="top" wrapText="1"'),
+    xf(0,0,1,'horizontal="center" vertical="top" wrapText="1"'),
+    xf(1,0,1,'horizontal="center" vertical="center" wrapText="1"'),
+    xf(1,0,1,'horizontal="left" vertical="top" wrapText="1"'),
+    xf(1,3,1,'horizontal="center" vertical="center" wrapText="1"'),
+    xf(1,4,1,'horizontal="center" vertical="center" wrapText="1"'),
+    xf(1,3,1,'horizontal="center" vertical="center" wrapText="1"'),
+    xf(0,2,2,'horizontal="center" vertical="center" wrapText="1"'),
+    xf(5,2,2,'horizontal="center" vertical="center" wrapText="1"')
+  ].join('');
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="6">${fonts}</fonts><fills count="5">${fills}</fills><borders count="3">${borders}</borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="18">${xfs}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
 }
 function column(n){let s='';for(n++;n;n=Math.floor((n-1)/26))s=String.fromCharCode((n-1)%26+65)+s;return s}
 function imageData(value){
@@ -49,11 +69,11 @@ function makeDay(day,info,total){
     if(e.kind==='SET'){
       activeSet=e;
       const title=`${e.location||'Location to confirm'}${e.sceneNumbers?.length?` · Scenes ${e.sceneNumbers.join(', ')}`:''}`;
-      const n=rows.length+1;add([title,'','','',range(e.start,e.end),'SET'],[4,4,4,4,4,4],[`A${n}:D${n}`]);styleRows[n-1].height=18;
+      const n=rows.length+1;add([title,'','','',range(e.start,e.end),'SET'],[4,4,4,4,16,4],[`A${n}:D${n}`]);styleRows[n-1].height=18;
       continue;
     }
     if(e.kind==='SHOOT'){
-      const band=rows.length+1;add(['','','','',range(e.start,e.end),'SHOOT'],[5,5,5,5,6,6],[`A${band}:D${band}`]);styleRows[band-1].height=18;
+      const band=rows.length+1;add(['','','','',range(e.start,e.end),'SHOOT'],[5,5,5,5,17,6],[`A${band}:D${band}`]);styleRows[band-1].height=18;
       for(const s of e.scenes||[]){
         const fr=s.frames||[],frameText=fr.map(f=>f.id||'').filter(Boolean).join('\n')||String(s.number||'');
         const frameNotes=fr.map(f=>f.frame||f.description).filter(Boolean).join('\n');
@@ -78,7 +98,7 @@ function makeDay(day,info,total){
       activeSet=null;continue;
     }
     if(e.kind==='Company Move'){
-      const n=rows.length+1;add([`COMPANY MOVE · ${e.location||''}`,'','','',range(e.start,e.end),'Move to next setup'],[4,4,4,4,4,4],['A'+n+':D'+n]);continue;
+      const n=rows.length+1;add([`COMPANY MOVE · ${e.location||''}`,'','','',range(e.start,e.end),'Move to next setup'],[4,4,4,4,16,4],['A'+n+':D'+n]);continue;
     }
     if(['Lunch','Camera Wrap','Crew Out'].includes(e.kind))add(['','','','',e.start===e.end?hm(e.start):range(e.start,e.end),e.kind],[0,0,0,0,7,12]);
   }

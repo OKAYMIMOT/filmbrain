@@ -54,7 +54,7 @@
         .map((frame) => `<div>${esc(frame.description)}</div>`),
     ].join('');
     const wardrobeMarkup = looks.length ? `<div class="wardrobe">${looks.map(esc).join(' / ')}</div>` : '';
-    const changeMarkup = changes.length ? `<div class="wardrobe">${changes.map(esc).join(' / ')}</div>` : '';
+    const changeMarkup = changes.length ? `<div class="wardrobe-change">${changes.map(esc).join(' / ')}</div>` : '';
     return `<tr class="scene">
       <td class="frames">${esc(frameIds.join('\n') || scene.number || '')}</td>
       <td class="art">${frameMarkup}</td>
@@ -131,16 +131,18 @@
         th{height:17px;text-align:center;font-weight:bold}
         tr{break-inside:avoid;page-break-inside:avoid}
         .band td,.move td{background:#ccc;font-weight:bold;text-align:center;vertical-align:middle;border-top:2px solid #111;border-bottom:2px solid #111}
-        .shoot td{color:#f00}
-        .call td{height:15px;font-weight:bold;vertical-align:middle}
+        .band td:nth-of-type(2),.move td:nth-of-type(2){font-weight:normal}
+        .shoot td{color:#111}
+        .shoot td:nth-of-type(2){color:#f00;font-weight:normal}.shoot td:nth-of-type(3){color:#f00;font-weight:bold}
+        .call td{height:15px;font-weight:bold;vertical-align:middle}.call td:nth-of-type(2){font-weight:normal}
         .scene td{height:1.15in}
         .frames,.cast{text-align:center}
         .description{text-align:center;vertical-align:middle;font-weight:bold}
-        .requirements{vertical-align:top}
+        .requirements{vertical-align:top;font-weight:bold}
         .frame-slot{height:.48in;display:flex;align-items:center;justify-content:center;overflow:hidden}
         .frame-slot img{max-width:100%;max-height:100%;object-fit:contain}
         .image-slot{color:#999;border:1px dashed #bbb;font:6pt Arial,sans-serif;padding:4px;text-align:center}
-        .wardrobe{background:#93c47d;font-weight:bold;text-align:center;margin:3px -2px 0;padding:2px}
+        .wardrobe{background:#93c47d;font-weight:bold;text-align:center;margin:3px -2px 0;padding:2px}.wardrobe-change{background:#b6d7a8;font-weight:bold;text-align:center;margin:3px -2px 0;padding:2px}
         footer{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;margin:6px 4px 0;border-top:1px solid #111;padding-top:3px;font-size:8pt}
         footer span:nth-child(2){text-align:center}footer span:last-child{text-align:right}
         @media screen{body{background:#eee}.day-page{background:#fff;margin:16px auto;padding:.28in;width:10.44in;min-height:7.94in;box-shadow:0 2px 12px #0002}}

@@ -37,8 +37,24 @@ function makeRows(day,info,total){
   return{rows,styles,heights,merges,rich};
 }
 const border={top:{style:'SOLID',color:BLACK},bottom:{style:'SOLID',color:BLACK},left:{style:'SOLID',color:BLACK},right:{style:'SOLID',color:BLACK}};
+const bandBorder={top:{style:'SOLID_MEDIUM',color:BLACK},bottom:{style:'SOLID_MEDIUM',color:BLACK},left:{style:'SOLID',color:BLACK},right:{style:'SOLID',color:BLACK}};
 const fmt=(o={})=>({textFormat:{fontFamily:'Rockwell',fontSize:8,bold:true,foregroundColor:BLACK},verticalAlignment:'TOP',wrapStrategy:'WRAP',borders:border,...o});
-function formatFor(kind,col){if(kind==='meta')return fmt({textFormat:{fontFamily:'Rockwell',fontSize:9,bold:true,foregroundColor:BLACK},horizontalAlignment:col===0?'LEFT':col===5?'RIGHT':'CENTER',verticalAlignment:'MIDDLE',borders:{}});if(kind==='header')return fmt({horizontalAlignment:'CENTER',verticalAlignment:'MIDDLE'});if(kind==='action'||kind==='move'||kind==='shoot')return fmt({backgroundColor:GRAY,textFormat:kind==='shoot'&&col===5?{fontFamily:'Rockwell',fontSize:8,bold:true,foregroundColor:RED}:undefined,horizontalAlignment:'CENTER',verticalAlignment:'MIDDLE'});if(kind==='wardrobe')return fmt({backgroundColor:col===2||col===5?GREEN:WHITE,horizontalAlignment:'CENTER',verticalAlignment:'MIDDLE'});if(kind==='wardrobeChange')return fmt({backgroundColor:col===5?GREEN:WHITE,horizontalAlignment:'LEFT',verticalAlignment:'TOP'});if(kind==='call')return fmt({verticalAlignment:'MIDDLE'});if(kind==='footer')return fmt({textFormat:{fontFamily:'Rockwell',fontSize:9,foregroundColor:BLACK},verticalAlignment:'MIDDLE',borders:{}});if(kind==='scene'&&col===0)return fmt({horizontalAlignment:'CENTER',verticalAlignment:'TOP'});if(kind==='scene'&&col===3)return fmt({horizontalAlignment:'CENTER'});return fmt();}
+function formatFor(kind,col){
+  if(kind==='meta')return fmt({textFormat:{fontFamily:'Rockwell',fontSize:9,bold:true,foregroundColor:BLACK},horizontalAlignment:col===0?'LEFT':col===5?'RIGHT':'CENTER',verticalAlignment:'MIDDLE',borders:{}});
+  if(kind==='header')return fmt({horizontalAlignment:'CENTER',verticalAlignment:'MIDDLE'});
+  if(kind==='action'||kind==='move'||kind==='shoot'){
+    const textFormat=kind==='shoot'&&col===4?{fontFamily:'Rockwell',fontSize:8,bold:false,foregroundColor:RED}:kind==='shoot'&&col===5?{fontFamily:'Rockwell',fontSize:8,bold:true,foregroundColor:RED}:col===4?{fontFamily:'Rockwell',fontSize:8,bold:false,foregroundColor:BLACK}:undefined;
+    return fmt({backgroundColor:GRAY,textFormat,horizontalAlignment:'CENTER',verticalAlignment:'MIDDLE',borders:bandBorder});
+  }
+  if(kind==='wardrobe')return fmt({backgroundColor:col===2||col===5?GREEN:WHITE,horizontalAlignment:'CENTER',verticalAlignment:'MIDDLE'});
+  if(kind==='wardrobeChange')return fmt({backgroundColor:col===5?PALEGREEN:WHITE,horizontalAlignment:'LEFT',verticalAlignment:'TOP'});
+  if(kind==='call')return fmt({textFormat:col===4?{fontFamily:'Rockwell',fontSize:8,bold:false,foregroundColor:BLACK}:undefined,verticalAlignment:'MIDDLE'});
+  if(kind==='footer')return fmt({textFormat:{fontFamily:'Rockwell',fontSize:9,foregroundColor:BLACK},verticalAlignment:'MIDDLE',borders:{}});
+  if(kind==='scene'&&col===0)return fmt({horizontalAlignment:'CENTER',verticalAlignment:'TOP'});
+  if(kind==='scene'&&col===1)return fmt({textFormat:{fontFamily:'Rockwell',fontSize:8,bold:false,foregroundColor:BLACK},verticalAlignment:'TOP'});
+  if(kind==='scene'&&col===3)return fmt({textFormat:{fontFamily:'Rockwell',fontSize:8,bold:false,foregroundColor:BLACK},horizontalAlignment:'CENTER'});
+  return fmt();
+}
 async function writeSchedule(auth,clientId,sheetId,days,info={}){
   if(!days?.length)throw new Error('Build a schedule before saving it to Google Sheets.');
   if(!sheetId){const c=await sheetsRequest(auth,clientId,'https://sheets.googleapis.com/v4/spreadsheets',{method:'POST',body:JSON.stringify({properties:{title:info.title?`${info.title} · FilmBrain Schedule`:'FilmBrain Shoot Schedule'},sheets:days.map((d,i)=>({properties:{sheetId:1001+i,title:`Day ${d.number}`}}))})});sheetId=c.data.spreadsheetId;auth=c.auth;}
