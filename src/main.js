@@ -69,23 +69,47 @@ ipcMain.handle('docs', wrap(() => db.prepare('SELECT id,name,kind,stage,confiden
 ipcMain.handle('clearDocs', wrap(() => { db.exec("DELETE FROM elements; DELETE FROM scenes; DELETE FROM documents; DELETE FROM shoot_days; DELETE FROM settings WHERE key='loose_board_panels';"); return true; }));
 ipcMain.handle('reclassify', wrap((id, kind) => db.prepare("UPDATE documents SET kind=?, confidence=1, reasoning='Set by you.' WHERE id=?").run(kind, id) && true));
 ipcMain.handle('reject', wrap(id => db.prepare("UPDATE documents SET status='rejected' WHERE id=?").run(id) && true));
-function sliceStoryboardImage(filePath) {
+async function sliceStoryboardImage(filePath) {
   const img = nativeImage.createFromPath(filePath);
   if (img.isEmpty()) return [];
   const { width, height } = img.getSize();
   if (!width || !height) return [];
-  if (width <= height * 1.4) return [img.toDataURL()];
-  const cols = Math.min(4, Math.max(2, Math.round(width / (height * 0.8))));
-  const rows = height >= 500 ? 2 : 1;
-  const panelW = Math.floor(width / cols), panelH = Math.floor(height / rows);
-  const out = [];
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const crop = img.crop({ x: c * panelW, y: r * panelH, width: c === cols - 1 ? width - c * panelW : panelW, height: r === rows - 1 ? height - r * panelH : panelH });
-      if (!crop.isEmpty()) out.push(crop.toDataURL());
+  const panels = [];
+  if (width <= height * 1.4) {
+    panels.push({ crop: img, w: width, h: height });
+  } else {
+    const cols = Math.min(4, Math.max(2, Math.round(width / (height * 0.8))));
+    const rows = height >= 500 ? 2 : 1;
+    const panelW = Math.floor(width / cols), panelH = Math.floor(height / rows);
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const w = c === cols - 1 ? width - c * panelW : panelW, h = r === rows - 1 ? height - r * panelH : panelH;
+        const crop = img.crop({ x: c * panelW, y: r * panelH, width: w, height: h });
+        if (!crop.isEmpty()) panels.push({ crop, w, h });
+      }
     }
   }
-  return out;
+  let worker = null;
+  try {
+    const { createWorker } = require('tesseract.js');
+    worker = await createWorker('eng');
+    const out = [];
+    for (const p of panels) {
+      let shotId = '';
+      try {
+        const header = p.crop.crop({ x: 0, y: 0, width: Math.min(p.w, Math.max(80, Math.round(p.w * 0.45))), height: Math.min(p.h, Math.max(36, Math.round(p.h * 0.18))) });
+        const { data: { text } } = await worker.recognize(header.toPNG());
+        const m = String(text || '').match(/\b(\d{1,3}[A-Z]?[-.\s]\d{1,3}[A-Z]?)\b/i);
+        if (m) shotId = m[1].replace(/[.\s]+/g, '-').toUpperCase();
+      } catch {}
+      out.push({ shotId, dataUrl: p.crop.toDataURL() });
+    }
+    return out;
+  } catch {
+    return panels.map(p => ({ shotId: '', dataUrl: p.crop.toDataURL() }));
+  } finally {
+    if (worker) await worker.terminate().catch(() => {});
+  }
 }
 ipcMain.handle('approve', wrap(async id => {
   let d = await refreshHtmlDocument(db, db.prepare('SELECT * FROM documents WHERE id=?').get(id));
@@ -105,7 +129,7 @@ ipcMain.handle('approve', wrap(async id => {
   }
   const docExt=path.extname(d.path||'').toLowerCase();
   if(['.png','.jpg','.jpeg','.webp'].includes(docExt) && !namedImageShot(d.name)){
-    const panels=sliceStoryboardImage(d.path);
+    const panels=await sliceStoryboardImage(d.path);
     const existing=JSON.parse(db.prepare("SELECT value FROM settings WHERE key='loose_board_panels'").get()?.value||'[]');
     db.prepare("INSERT OR REPLACE INTO settings VALUES('loose_board_panels',?)").run(JSON.stringify([...existing,...panels]));
     db.prepare("UPDATE documents SET kind='storyboard',stage='pre-production',status='approved',reasoning=? WHERE id=?").run(`Sliced into ${panels.length} storyboard panel(s).`,id);
@@ -267,13 +291,23 @@ const loadScenes = () => db.prepare("SELECT s.*,d.kind source_kind,d.name source
   else {r=schedule(sc,o);const els=elsByScene(),scMap=new Map(sc.map(s=>[String(s.number),s]));r.days.forEach(d=>{d.timing=estimateDayTiming(d.scenes.map(n=>scMap.get(String(n))).filter(Boolean),els)})}
   const loosePanels = JSON.parse(db.prepare("SELECT value FROM settings WHERE key='loose_board_panels'").get()?.value || '[]');
   if (loosePanels.length) {
+    const byId = new Map();
+    const unmatched = [];
+    for (const p of loosePanels) {
+      const item = typeof p === 'string' ? { shotId: '', dataUrl: p } : p;
+      if (item.shotId && !byId.has(item.shotId)) byId.set(item.shotId, item.dataUrl);
+      else if (item.dataUrl) unmatched.push(item.dataUrl);
+    }
     let pIdx = 0;
     for (const d of r.days || []) {
       for (const ev of d.events || []) {
         if (ev.kind !== 'SHOOT') continue;
         for (const sc of ev.scenes || []) {
           for (const fr of sc.frames || []) {
-            if (!fr.imageDataUrl && pIdx < loosePanels.length) fr.imageDataUrl = loosePanels[pIdx++];
+            if (fr.imageDataUrl) continue;
+            const key = String(fr.id || '').trim().replace(/[.\s]+/g, '-').toUpperCase();
+            if (key && byId.has(key)) fr.imageDataUrl = byId.get(key);
+            else if (pIdx < unmatched.length) fr.imageDataUrl = unmatched[pIdx++];
           }
         }
       }

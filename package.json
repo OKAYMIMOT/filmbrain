@@ -9,10 +9,11 @@
     "test": "node src/script.test.js && node src/ops.test.js && node src/more.test.js && node src/notes.test.js && node src/risk.test.js && node src/google.test.js && node src/production_input.test.js && node src/ingest.test.js && node src/schedule_xlsx.test.js && node figma-plugin/rop_schedule.test.js && node figma-plugin/schedule_html.test.js"
   },
   "dependencies": {
-    "mammoth": "^1.8.0",
     "jszip": "^3.10.2",
+    "mammoth": "^1.8.0",
     "pdf-parse": "^1.1.1",
     "sql.js": "^1.12.0",
+    "tesseract.js": "^7.0.0",
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
