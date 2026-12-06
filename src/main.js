@@ -178,16 +178,29 @@ ipcMain.handle('exportScheduleXlsx', wrap(async info => {
 }));
 ipcMain.handle('exportScheduleHtml', wrap(async info => {
   const days=loadDays();
-  if(!days.length)throw new Error('Build a schedule before exporting HTML.');
+  if(!days.length)throw new Error('Build a schedule before exporting.');
   const {renderScheduleHtml}=require('../figma-plugin/schedule_html');
+  const {buildScheduleWorkbook}=require('./schedule_xlsx');
   const {canceled,filePath}=await dialog.showSaveDialog({
-    title:'Download FilmBrain schedule',
+    title:'Export FilmBrain schedule (HTML, PDF, XLSX)',
     defaultPath:path.join(app.getPath('documents'),'FilmBrain_Shooting_Schedule.html'),
     filters:[{name:'HTML schedule',extensions:['html']}],
   });
   if(canceled)return {canceled:true};
-  if(!filePath)throw new Error('Could not choose a destination for the HTML schedule.');
-  fs.writeFileSync(filePath,renderScheduleHtml(days,info||{}),'utf8');return filePath;
+  if(!filePath)throw new Error('Could not choose a destination for the schedule.');
+  const base=filePath.replace(/\.(html?|pdf|xlsx)$/i,'');
+  const htmlPath=`${base}.html`, pdfPath=`${base}.pdf`, xlsxPath=`${base}.xlsx`;
+  const html=renderScheduleHtml(days,info||{});
+  fs.writeFileSync(htmlPath,html,'utf8');
+  const buffer=await buildScheduleWorkbook(days,info||{});
+  fs.writeFileSync(xlsxPath,buffer);
+  const win=new BrowserWindow({show:false});
+  try{
+    await win.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent(html));
+    const pdf=await win.webContents.printToPDF({pageSize:'Letter',landscape:true,printBackground:true,preferCSSPageSize:true,margins:{top:0.28,bottom:0.28,left:0.28,right:0.28}});
+    fs.writeFileSync(pdfPath,pdf);
+  }finally{win.destroy();}
+  return {filePath:htmlPath,pdfPath,xlsxPath};
 }));
 ipcMain.handle('exportSchedulePdf', wrap(async info => {
   const days=loadDays();
