@@ -47,6 +47,28 @@ Before editing, each agent should:
 5. Commit the completed work.
 6. Push the contributor branch.
 
+## Automated task director
+
+Use `npm run director -- <command>` as the control panel for task assignment
+and integration.
+
+```powershell
+npm run director -- status
+npm run director -- add copilot "Backend task" src/db.js src/main.js
+npm run director -- claim TASK-ID copilot
+npm run director -- ready TASK-ID
+npm run director -- integrate TASK-ID
+```
+
+The task queue is stored in `AGENT_TASKS.json`. The director only allows an
+integration merge after the task is marked `ready`. Merges run in the
+integration worktree and `npm test` must pass before the task is marked
+`integrated`.
+
+The director does not start external AI applications. Antigravity/Gemini and
+Codex must inspect the task queue and claim tasks themselves. This is the
+shared coordination layer; Copilot acts as the integration owner.
+
 ## Ownership rules
 
 - Never edit a file claimed by another contributor.
