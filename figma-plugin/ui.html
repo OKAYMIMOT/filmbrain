@@ -31,16 +31,16 @@
   <div class="summary" id="summary"></div>
 </section>
 <section class="card">
-  <h2>3. Adjust on the Figma canvas, then export</h2><div class="sub">Each schedule page is editable. Drag scene rows, rewrite call times, and reposition the storyboard images on the canvas.</div>
-  <div class="row export" id="exports"><button class="secondary" id="xlsx">Download page-image XLSX</button><button class="secondary" id="pdf">Download PDF</button><button class="secondary" id="html">Download HTML</button></div>
+  <h2>3. Adjust on the Figma canvas, then export</h2><div class="sub">Edit the schedule pages in Figma, then export a standalone HTML copy that opens in any browser.</div>
+  <div class="row export" id="exports"><button class="primary" id="html">Export standalone HTML (.html)</button></div>
   <div class="status" id="exportStatus"></div>
-  <div class="hint">PDF and HTML preserve the visual schedule. Figma’s XLSX contains page images; use Google Sheets or the desktop Excel export for editable cells.</div>
+  <div class="hint">The HTML file embeds the final Figma schedule pages. Recipients do not need Figma to view it.</div>
 </section>
 
-<script src="./rop_schedule.js"></script><script src="./schedule_html.js"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/1.10.100/pdf.min.js"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="./rop_schedule.js"></script><script src="./schedule_html.js"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/1.10.100/pdf.min.js"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script>
 PDFJS.disableWorker=true;
-const $=s=>document.querySelector(s), fileList=[],pdfShots=[],unmatchedImageNames=[],artworkByShot=new Map(),importedRopDays=[],identifiedImages=new Map();let scannedFrames=[],pageImages=[],lastSchedule=null,projectLogo=null,importWorkbookData=null;
+const $=s=>document.querySelector(s), fileList=[],pdfShots=[],unmatchedImageNames=[],artworkByShot=new Map(),importedRopDays=[],identifiedImages=new Map();let scannedFrames=[],pageImages=[],lastSchedule=null,projectLogo=null,importWorkbookData=null,htmlExportPending=false;
 function send(type,payload={}){parent.postMessage({pluginMessage:{type,...payload}},'*')}
 function show(el,text,error=false){el.textContent=text;el.classList.toggle('error',error)}
 function sceneRowCount(){return pdfShots.length+importedRopDays.reduce((count,day)=>count+day.events.reduce((total,event)=>total+(event.sourceScenes?.length||0),0),0)}
@@ -134,10 +134,66 @@ async function exportXlsx(){if(!pageImages.length)throw new Error('Export schedu
 async function exportPdf(){if(!pageImages.length)throw new Error('Export schedule pages from Figma first.');const {jsPDF}=window.jspdf,doc=new jsPDF({orientation:'landscape',unit:'pt',format:[792,612],compress:true});for(let i=0;i<pageImages.length;i++){if(i)doc.addPage([792,612],'landscape');doc.addImage(bytesToDataUrl(pageImages[i].bytes),'PNG',0,0,792,612);}download(doc.output('blob'),'FilmBrain_Call_Sheet.pdf')}
 $('#choose').onclick=()=>$('#picker').click();$('#picker').onchange=e=>{addFiles(e.target.files).catch(err=>show($('#buildStatus'),err.message,true));e.target.value=''};const drop=$('#drop');for(const n of ['dragenter','dragover'])drop.addEventListener(n,e=>{e.preventDefault();drop.classList.add('over')});for(const n of ['dragleave','drop'])drop.addEventListener(n,e=>{e.preventDefault();drop.classList.remove('over')});drop.addEventListener('drop',e=>{e.preventDefault();addFiles(e.dataTransfer.files).catch(err=>show($('#buildStatus'),err.message,true))});
 $('#scan').onclick=()=>{identifiedImages.clear();$('#save-images').disabled=!artworkByShot.size;show($('#scanStatus'),'Scanning and capturing frames with scene-shot IDs…');send('scan')};$('#importWorkbook').onclick=()=>{try{if(!importWorkbookData)throw new Error('Add an XLSX or XLSM schedule workbook first.');pageImages=[];show($('#buildStatus'),'Importing workbook cells and storyboard images into Figma…');send('import-workbook',{payload:importWorkbookData})}catch(e){show($('#buildStatus'),e.message,true)}};$('#build').onclick=async()=>{try{if(!fileList.length)throw new Error('Drop in the production shot-list files first.');$('#build').disabled=true;show($('#buildStatus'),'Building schedule pages in the Figma canvas…');await build()}catch(e){show($('#buildStatus'),e.message,true)}finally{$('#build').disabled=false}};
-$('#xlsx').onclick=async()=>{try{show($('#exportStatus'),'Creating workbook…');await exportXlsx();show($('#exportStatus'),'XLSX download started.')}catch(e){show($('#exportStatus'),e.message,true)}};$('#pdf').onclick=async()=>{try{show($('#exportStatus'),'Creating PDF…');await exportPdf();show($('#exportStatus'),'PDF download started.')}catch(e){show($('#exportStatus'),e.message,true)}};
-window.onmessage=async e=>{const m=e.data?.pluginMessage;if(!m)return;if(m.type==='scan-result'){scannedFrames=m.frames||[];show($('#scanStatus'),`Scanned “${m.sourcePage}”. Found ${scannedFrames.length} named storyboard frame(s).`)}else if(m.type==='built'){show($('#buildStatus'),`Created ${m.pageCount} editable schedule page(s). Matched ${m.matchedFrames} storyboard frames.${unmatchedImageNames.length?` Ignored ${unmatchedImageNames.length} unnumbered image(s); rename them with the correct scene-shot ID to place them.`:''}`);$('#summary').classList.add('on');$('#summary').textContent=`${lastSchedule.days.length} shoot day(s) · ${lastSchedule.days.reduce((n,d)=>n+d.events.filter(x=>x.kind==='SHOOT').reduce((a,e)=>a+e.scenes.length,0),0)} scenes · ${m.matchedFrames} image frame(s) placed`;$('#exports').classList.add('on');show($('#exportStatus'),'Exporting Figma pages for XLSX/PDF…');pageImages=[];send('export-pages')}else if(m.type==='workbook-imported'){show($('#buildStatus'),`Imported ${m.pageCount} workbook page(s) with cells and storyboard images preserved.`);$('#summary').classList.add('on');$('#summary').textContent=`${importWorkbookData.sheets.length} workbook tab(s) imported · ${m.pageCount} page(s)`;$('#exports').classList.add('on');show($('#exportStatus'),'Exporting Figma pages for XLSX/PDF…');pageImages=[];send('export-pages')}else if(m.type==='page-image'){pageImages[m.index]={name:m.name,bytes:m.bytes};show($('#exportStatus'),`Rendered ${pageImages.filter(Boolean).length} of ${m.index+1} schedule page(s)…`)}else if(m.type==='export-done'){show($('#exportStatus'),`${m.count} page(s) ready. Download XLSX or PDF.`)}else if(m.type==='error'){show($('#buildStatus'),m.message,true);show($('#exportStatus'),m.message,true)}};
+window.onmessage=async e=>{
+  const m=e.data?.pluginMessage;
+  if(!m)return;
+  if(m.type==='scan-result'){
+    scannedFrames=m.frames||[];
+    show($('#scanStatus'),`Scanned “${m.sourcePage}”. Found ${scannedFrames.length} named storyboard frame(s).`);
+  }else if(m.type==='built'){
+    show($('#buildStatus'),`Created ${m.pageCount} editable schedule page(s). Matched ${m.matchedFrames} storyboard frames.${unmatchedImageNames.length?` Ignored ${unmatchedImageNames.length} unnumbered image(s); rename them with the correct scene-shot ID to place them.`:''}`);
+    $('#summary').classList.add('on');
+    $('#summary').textContent=`${lastSchedule.days.length} shoot day(s) · ${lastSchedule.days.reduce((n,d)=>n+d.events.filter(x=>x.kind==='SHOOT').reduce((a,e)=>a+e.scenes.length,0),0)} scenes · ${m.matchedFrames} image frame(s) placed`;
+    $('#exports').classList.add('on');
+    pageImages=[];
+    show($('#exportStatus'),'Ready. Export the final Figma pages as standalone HTML.');
+  }else if(m.type==='workbook-imported'){
+    show($('#buildStatus'),`Imported ${m.pageCount} workbook page(s) with cells and storyboard images preserved.`);
+    $('#summary').classList.add('on');
+    $('#summary').textContent=`${importWorkbookData.sheets.length} workbook tab(s) imported · ${m.pageCount} page(s)`;
+    $('#exports').classList.add('on');
+    pageImages=[];
+    show($('#exportStatus'),'Ready. Export the final Figma pages as standalone HTML.');
+  }else if(m.type==='page-image'){
+    pageImages[m.index]={name:m.name,bytes:m.bytes};
+    if(htmlExportPending)show($('#exportStatus'),`Capturing ${pageImages.filter(Boolean).length} Figma page(s)…`);
+  }else if(m.type==='export-done'){
+    if(!htmlExportPending)return;
+    htmlExportPending=false;
+    try{
+      const pages=pageImages.filter(Boolean);
+      if(!pages.length||pages.length!==m.count)throw new Error('Could not capture every Figma schedule page. Try the export again.');
+      const images=pages.map(page=>bytesToDataUrl(page.bytes));
+      const html=FilmBrainScheduleHtml.renderSchedulePageImagesHtml(images,$('#title').value||'FilmBrain Shooting Schedule');
+      download(new Blob([html],{type:'text/html;charset=utf-8'}),'FilmBrain_Shooting_Schedule.html');
+      show($('#exportStatus'),`Standalone HTML download started (${pages.length} page${pages.length===1?'':'s'}).`);
+    }catch(error){
+      show($('#exportStatus'),error.message,true);
+    }finally{
+      $('#html').disabled=false;
+    }
+  }else if(m.type==='error'){
+    htmlExportPending=false;
+    $('#html').disabled=false;
+    show($('#buildStatus'),m.message,true);
+    show($('#exportStatus'),m.message,true);
+  }
+};
 $('#logo').onchange=async e=>{try{const file=e.target.files[0];projectLogo=null;if(!file)return;if(file.size>5*1024*1024)throw new Error('Logo must be 5 MB or smaller.');const bytes=new Uint8Array(await file.arrayBuffer()),mime=file.type==='image/jpeg'?'image/jpeg':'image/png';projectLogo={bytes,dataUrl:bytesToDataUrl(bytes,mime)};}catch(error){show($('#buildStatus'),error.message,true);e.target.value=''}};
-$('#html').onclick=async()=>{try{if(!lastSchedule)throw new Error('Build the schedule first.');const artwork=new Map((lastSchedule.artwork||[]).map(item=>{const bytes=item.bytes,mime=bytes[0]===0xff&&bytes[1]===0xd8?'image/jpeg':'image/png';return[item.id,bytesToDataUrl(bytes,mime)]}));const html=FilmBrainScheduleHtml.renderScheduleHtml(lastSchedule.days,lastSchedule.info,artwork);download(new Blob([html],{type:'text/html;charset=utf-8'}),'FilmBrain_Shooting_Schedule.html');show($('#exportStatus'),'HTML schedule download started.');}catch(error){show($('#exportStatus'),error.message,true)}};
+$('#html').onclick=()=>{
+  try{
+    if(!lastSchedule&&!importWorkbookData)throw new Error('Build or import a schedule first.');
+    pageImages=[];
+    htmlExportPending=true;
+    $('#html').disabled=true;
+    show($('#exportStatus'),'Capturing the final Figma schedule pages…');
+    send('export-pages');
+  }catch(error){
+    htmlExportPending=false;
+    $('#html').disabled=false;
+    show($('#exportStatus'),error.message,true);
+  }
+};
 const renderFilesOriginal=renderFiles;
 renderFiles=()=>{$('#save-images').disabled=!identifiedImages.size&&!artworkByShot.size;renderFilesOriginal()};
 const addFilesOriginal=addFiles;

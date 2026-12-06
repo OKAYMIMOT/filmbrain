@@ -22,7 +22,7 @@ estimates. Missing source times display as `TBD`. Storyboard-only inputs still
 use heuristic timing; those pages are marked **ESTIMATED TIMINGS · AD REVIEW
 REQUIRED**. Confirm the imported schedule before distribution.
 
-The XLSX download preserves the Figma page appearance as one image per workbook tab. Use FilmBrain's Google Sheets or desktop XLSX export when you need cell-by-cell editable data.
+Use **Export standalone HTML (.html)** after editing the Figma canvas. The downloaded file embeds an image of each final schedule page, including edits made directly on the canvas, and opens in a regular browser without Figma.
 
 The desktop app can import an ROP-layout PDF directly, preserve its event timings, and merge separate storyboard images only when their scene IDs match. Drop in the PDF, optionally add storyboard files, and select **Build my schedule**. Missing source times stay missing and are flagged for review.
 
@@ -30,12 +30,10 @@ The desktop app reads shot IDs from storyboard spreadsheet rows and places embed
 
 Before schedule construction, the desktop app now presents approved production rows for review and AD editing. Scene number, description, location, time of day, day assignment, and cast can be corrected. Source filenames remain visible so uncertain parsed values are not presented as source facts.
 
-## Schedule exports
+## Schedule export
 
-- **HTML** is a standalone, six-column schedule. Figma and desktop HTML embed matched storyboard images when available and show image placeholders when artwork is missing.
-- **PDF** is a landscape letter print of the schedule. The Figma plugin exports its designed pages with available artwork; the desktop **Download PDF** action prints the schedule layout.
-- **XLSX** from Figma is a visual page-image workbook, preserving the Figma layout and artwork. Desktop **Download Excel** is cell-editable and embeds matched PNG/JPEG storyboard images in the image column. Google Sheets remains editable but does not embed those images.
-- All exports keep missing event times as `TBD`. Source-imported schedules are labeled; estimated schedules are marked for AD review. Confirm dates, times, locations, and warnings before distribution.
+- The only schedule download is **standalone HTML (.html)**. The Figma plugin captures the current schedule pages and embeds them in the file; the desktop app creates a standalone six-column HTML schedule with matched storyboard images when available. Both open in a regular browser without Figma.
+- Missing event times stay `TBD`. Source-imported schedules are labeled; estimated schedules are marked for AD review. Confirm dates, times, locations, and warnings before distribution.
 - Enter the full location address, nearest hospital, 1st AD details, and optional project logo in the Figma plugin before building. The logo is embedded in HTML and shown on the Figma pages.
 
-The HTML/PDF layout uses the same six-column template. A day that exceeds one printed page can flow onto additional pages; verify page breaks and repeat headers before distributing long schedules.
+The desktop HTML layout uses the same six-column template. A day that exceeds one printed page can flow onto additional pages; verify page breaks and repeat headers before distributing long schedules.

@@ -16,12 +16,12 @@ The owner is building a desktop app for his own company that automates as much a
 
 ## 3. Stack as built (deviations from the original plan)
 - Electron + **plain JavaScript** + a single **vanilla HTML renderer** (`renderer/index.html`). The plan said React/TypeScript. This was changed to avoid a build step. It can be upgraded later.
-- SQLite via `better-sqlite3` (needs `npm run rebuild`). Parsing: `pdf-parse`, `mammoth`, `xlsx`.
+- SQLite via `sql.js`. Parsing: `pdf-parse`, `mammoth`, `xlsx`.
 - Claude API is called with plain `fetch` in `src/ai.js` (model string `claude-sonnet-5-5`; verify it is current).
 - Python and OR-Tools solver: **not built**.
 
 ## 4. What exists in the code
-Run: `npm install && npm run rebuild && npm start`. Tests: `npm test` (all pass in the sandbox).
+Run from the canonical checkout: `cd C:\Users\miles\filmbrain` then `npm start`. Install dependencies once with `npm install`. Tests: `npm test`.
 
 | File | What it does |
 |---|---|
@@ -42,7 +42,7 @@ Run: `npm install && npm run rebuild && npm start`. Tests: `npm test` (all pass 
 | `renderer/index.html` | Tabs: Inbox, Scenes, Schedule, Reports, Stage, Settings |
 | `figma-plugin/` | Figma schedule builder; imports ROP workbook event timings and creates editable schedule pages |
 
-Workflow: drop file, rules classify it (AI only if unsure and a key exists), the Inbox shows type and confidence, the user approves or changes the type, an approved script is parsed into scenes, "Break down scenes" proposes elements, the user accepts or removes each, "Build schedule" produces days and warnings, each day can export a draft call sheet PDF, and Reports gives budget, compliance and shot list.
+Workflow: drop file, rules classify it (AI only if unsure and a key exists), the Inbox shows type and confidence, the user approves or changes the type, approved production rows can be reviewed and corrected, and "Build schedule" produces days and warnings. Schedule output is a standalone HTML file; the Figma plugin embeds the final edited canvas pages so recipients do not need Figma to view it.
 
 ### Figma ROP schedule import
 - `figma-plugin/rop_schedule.js` reads day/date headers, shot IDs, SET/SHOOT blocks, call times, meals, moves and wrap rows from imported XLSX tabs.
@@ -51,8 +51,8 @@ Workflow: drop file, rules classify it (AI only if unsure and a key exists), the
 - Run `node figma-plugin/rop_schedule.test.js` for the parser and generated-workbook round-trip test.
 - The supplied TaylorMade PDF sample was parsed and its source scenes/timings were verified; its paired XLSX has image-only pages rather than cell text. The PDF sample is outside this checkout, and the live Figma rendering still needs validation with the development plugin. Figma regeneration also still clears the generated schedule page and can discard manual edits.
 - The Figma PDF importer recognizes the supplied ROP-style layout, preserving numbered and unnumbered scene rows and source call/SET/SHOOT, meal, move, and wrap times. Conventional shot-list PDFs remain supported; schedule PDFs with no recognizable ROP layout fall back to shot-list parsing and estimated timings.
-- HTML, PDF, and editable XLSX exports use the six-column layout, with the FRAMES heading spanning its ID and artwork columns. Storyboard XLSX image anchors are matched to shot IDs in the same or preceding row; loose image files must carry a scene-shot ID in the filename (for example `1-1.jpg`). Matched artwork is embedded in desktop HTML/PDF/XLSX and Figma page/HTML exports. The Figma plugin can also export ID-matched frame screenshots to a user-selected folder with ID-based filenames and places the same captures on generated schedule pages. Google Sheets does not embed images. PDF input extracts schedule text but not embedded artwork. Image-only XLSX sheets are preserved as page images by workbook import but cannot be parsed into schedule rows. Missing times stay `TBD`; imported versus estimated timing is labeled. Desktop import accepts PDF, DOCX, XLS/XLSX/XLSM, CSV/TSV, TXT/Fountain/FDX/Markdown/EML/JSON/HTML, and PNG/JPG/WebP. PDF and DOCX images are not extracted; images without explicit IDs are never auto-assigned.
-- The new schedule HTML/PDF, editable XLSX, Google Sheets layout, and ROP parser tests are included in `npm test`. No real client ROP file was available, so validate the import against the production workbook before relying on its parsing conventions.
+- The standalone HTML schedule uses the six-column layout, with the FRAMES heading spanning its ID and artwork columns. The Figma plugin captures its final edited pages and embeds the images directly in the HTML file; desktop HTML embeds matched storyboard images when available. Loose image files must carry a scene-shot ID in the filename (for example `1-1.jpg`). PDF input extracts schedule text but not embedded artwork. Image-only XLSX sheets are preserved as page images by workbook import but cannot be parsed into schedule rows. Missing times stay `TBD`; imported versus estimated timing is labeled. Desktop import accepts PDF, DOCX, XLS/XLSX/XLSM, CSV/TSV, TXT/Fountain/FDX/Markdown/EML/JSON/HTML, and PNG/JPG/WebP. PDF and DOCX images are not extracted; images without explicit IDs are never auto-assigned.
+- Schedule HTML, styled workbook import, and ROP parser tests are included in `npm test`. No real client ROP file was available, so validate the import against the production workbook before relying on its parsing conventions.
 
 ## 5. Research done (rate card)
 All figures are **Los Angeles unless noted**, with 8 hours at straight time, 1.5x for hours 9-12, and 2x after. A 10-hour day is 11 hour-equivalents and a 12-hour day is 14.
@@ -70,7 +70,7 @@ All figures are **Los Angeles unless noted**, with 8 hours at straight time, 1.5
 - Not researched: LA production assistants, electrics/best boy, extras' current rates, any region besides LA and NYC, fringes and payroll taxes.
 
 ## 6. Known issues and untested areas (fix first)
-1. **The Electron app has never been launched.** The sandbox had no network, so `npm install` never ran. Only pure modules are tested. Expect small wiring bugs.
+1. **Runtime validation is incomplete.** `npm start` launches Electron from the canonical checkout, but visual rendering and the full schedule workflow still need verification. Startup logged Chromium cache-permission and development Content Security Policy warnings.
 2. **Duplicate scenes bug:** scenes are stored per script document. If two script versions are approved, `loadScenes()` returns both. Approving a revised script must replace or supersede the older version, and the revision diff screen depends on this.
 3. **API key is stored in plain text** in SQLite settings. Move it to Electron `safeStorage`.
 4. Call sheets: address and hospital show "TO CONFIRM" because the UI has no fields for them. Per-person call times use a fixed 60-minute offset. Location coordinates are typed by hand. No weather.
@@ -110,22 +110,21 @@ All figures are **Los Angeles unless noted**, with 8 hours at straight time, 1.5
 - Confirm uncertain labels with the owner. Do not invent rates, dates or legal claims. Compliance output is a prompt for humans, not legal advice.
 - Client scripts and briefs may be confidential. Check NDAs before sending any to an API.
 
-## 10. Session handoff — 2026-12-05
+## 10. Session handoff — 2025-12-06
 
 ### Work completed
-- In `renderer/index.html`, added startup hydration for saved documents: the renderer calls `fb.docs()`, displays non-rejected files, and shows a saved-file count. The import flow now uses the same file-list renderer.
-- `npm test` passed in the active checkout. After refreshing Electron, the live DOM contained five saved files and the Build button was enabled. `git diff --check -- renderer/index.html` passed.
+- The renderer hydrates saved documents at startup and uses the same file-list renderer after import.
+- Schedule export is HTML-only. The desktop app creates a standalone HTML schedule; the Figma plugin captures the current schedule pages, including canvas edits, and embeds them in a standalone HTML file.
+- Added root launch instructions for the canonical checkout: `cd C:\Users\miles\filmbrain` then `npm start`.
 
-### Unresolved runtime issue
-- The Electron window still paints as a blank white surface after DevTools is closed, despite the renderer DOM loading and showing the saved files. No app JavaScript exception was observed; DevTools showed Electron's development CSP warning. The schedule was not built through the UI, so end-to-end schedule creation and exports remain unverified. Do not apply a speculative GPU workaround without confirming the cause.
+### Verification
+- `npm test` passes.
+- `npm start` was run from `C:\Users\miles\filmbrain`; its Electron renderer loaded from that checkout. Startup logged Chromium cache-permission and development CSP warnings. The visual UI and full schedule creation/export workflow still need verification.
 
 ### Workspace and launch status
-- The active checkout for this session was `C:\Users\miles\.copilot\chats\5c97096d-6b3c-4a3e-b1ec-931df69357b7\filmbrain`, branch `main`. It has multiple uncommitted changes from prior work; preserve them.
-- The user explicitly requested `cd C:\Users\miles\filmbrain` followed by `npm start`. That separate path exists and its `package.json` has `"start": "electron ."`, but the command was **not run in that directory**. An attempt to open Command Prompt through Computer Use was blocked. Do not claim that the requested launch was completed.
-- The Electron process from the active checkout was still running (PID 39764) when last checked, but its window was blank. No Figma or Google Sheets actions were taken. Application-code changes remain uncommitted and unpushed; this handoff file is being saved separately for the next session.
-- A prior integration commit `dc274312ce81a952f272a2d10fb1ba2e31652a94` exists on `copilot/rop-pdf-schedule-import`; it is separate from the dirty `main` checkout.
+- `C:\Users\miles\filmbrain` is the canonical checkout, on branch `main`. It includes two local commits ahead of `origin/main` plus the current HTML-only export changes.
+- Pre-existing unrelated edits from before synchronization remain preserved in the local stash `preserve pre-existing local edits before canonical sync`; they have not been applied.
 
 ### Next actions
-1. Follow the user's requested launch path, `C:\Users\miles\filmbrain`, and confirm which checkout is being tested before editing or committing anything.
-2. Resolve the visible blank-renderer issue before claiming the app is ready. Once the UI paints, build the local schedule and verify imported source timings and exports.
-3. Keep the existing dirty worktree intact; commit/push only with the intended branch and scope clear.
+1. Verify the app visually and build/export a schedule through the UI.
+2. Commit and push the verified changes from the canonical checkout.

@@ -149,5 +149,14 @@
       </style></head><body>${pages}</body></html>`;
   }
 
-  return { renderScheduleHtml };
+  function renderSchedulePageImagesHtml(images, title = 'FilmBrain Shooting Schedule') {
+    if (!Array.isArray(images) || !images.length) throw new Error('Export schedule pages from Figma first.');
+    const sources = images.map(safeImage);
+    if (sources.some(source => !source)) throw new Error('Figma schedule pages must be embedded PNG, JPEG, or WebP images.');
+    const pages = sources.map((source, index) => `<section class="page"><img src="${source}" alt="Schedule page ${index + 1}"></section>`).join('');
+    return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
+      <style>@page{size:letter landscape;margin:0}*{box-sizing:border-box}html,body{margin:0;background:#eee}.page{width:100%;break-after:page;page-break-after:always;background:#fff}.page:last-child{break-after:auto;page-break-after:auto}.page img{display:block;width:100%;height:auto}@media screen{.page{max-width:11in;margin:16px auto;box-shadow:0 2px 12px #0002}}</style></head><body>${pages}</body></html>`;
+  }
+
+  return { renderScheduleHtml, renderSchedulePageImagesHtml };
 });

@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { renderScheduleHtml } = require('./schedule_html');
+const { renderScheduleHtml, renderSchedulePageImagesHtml } = require('./schedule_html');
 
 const html = renderScheduleHtml([{
   number: 1,
@@ -39,4 +39,14 @@ assert.ok(html.includes('<th colspan="2">FRAMES</th>'));
 assert.ok(html.includes('<td colspan="4">Rory Tips Open / Ball Doc'));
 assert.ok(!html.includes('<TaylorMade>'));
 assert.ok(html.includes('@page{size:letter landscape'));
+
+const pageImage = 'data:image/png;base64,aW1hZ2UtZGF0YQ==';
+const exportedPages = renderSchedulePageImagesHtml([pageImage, pageImage], 'TaylorMade <Final>');
+assert.ok(exportedPages.includes('<title>TaylorMade &lt;Final&gt;</title>'));
+assert.equal((exportedPages.match(/<img /g) || []).length, 2);
+assert.ok(exportedPages.includes(`src="${pageImage}"`));
+assert.ok(exportedPages.includes('@page{size:letter landscape;margin:0}'));
+assert.ok(!/https?:\/\//.test(exportedPages));
+assert.throws(() => renderSchedulePageImagesHtml([]), /Export schedule pages from Figma first/);
+assert.throws(() => renderSchedulePageImagesHtml(['https://example.com/page.png']), /must be embedded/);
 console.log('Schedule HTML matches the six-column reference and preserves source times');
