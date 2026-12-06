@@ -75,12 +75,15 @@ function sliceStoryboardImage(filePath) {
   const { width, height } = img.getSize();
   if (!width || !height) return [];
   if (width <= height * 1.4) return [img.toDataURL()];
-  const cols = Math.min(6, Math.max(2, Math.round(width / (height * 1.15))));
-  const panelW = Math.floor(width / cols);
+  const cols = Math.min(4, Math.max(2, Math.round(width / (height * 0.8))));
+  const rows = height >= 500 ? 2 : 1;
+  const panelW = Math.floor(width / cols), panelH = Math.floor(height / rows);
   const out = [];
-  for (let i = 0; i < cols; i++) {
-    const crop = img.crop({ x: i * panelW, y: 0, width: i === cols - 1 ? width - i * panelW : panelW, height });
-    if (!crop.isEmpty()) out.push(crop.toDataURL());
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const crop = img.crop({ x: c * panelW, y: r * panelH, width: c === cols - 1 ? width - c * panelW : panelW, height: r === rows - 1 ? height - r * panelH : panelH });
+      if (!crop.isEmpty()) out.push(crop.toDataURL());
+    }
   }
   return out;
 }
@@ -100,15 +103,16 @@ ipcMain.handle('approve', wrap(async id => {
     db.prepare('INSERT INTO history(action,detail) VALUES(?,?)').run('approve', `${d.name} (Figma storyboard link)`);
     return true;
   }
+  const docExt=path.extname(d.path||'').toLowerCase();
+  if(['.png','.jpg','.jpeg','.webp'].includes(docExt) && !namedImageShot(d.name)){
+    const panels=sliceStoryboardImage(d.path);
+    const existing=JSON.parse(db.prepare("SELECT value FROM settings WHERE key='loose_board_panels'").get()?.value||'[]');
+    db.prepare("INSERT OR REPLACE INTO settings VALUES('loose_board_panels',?)").run(JSON.stringify([...existing,...panels]));
+    db.prepare("UPDATE documents SET kind='storyboard',stage='pre-production',status='approved',reasoning=? WHERE id=?").run(`Sliced into ${panels.length} storyboard panel(s).`,id);
+    return true;
+  }
   if (d.kind === 'storyboard' || isStoryboard(d.name,d.text)) {
-    const ext=path.extname(d.path||'').toLowerCase();
-    if(['.png','.jpg','.jpeg','.webp'].includes(ext) && !namedImageShot(d.name)){
-      const panels=sliceStoryboardImage(d.path);
-      const existing=JSON.parse(db.prepare("SELECT value FROM settings WHERE key='loose_board_panels'").get()?.value||'[]');
-      db.prepare("INSERT OR REPLACE INTO settings VALUES('loose_board_panels',?)").run(JSON.stringify([...existing,...panels]));
-      db.prepare("UPDATE documents SET kind='storyboard',stage='pre-production',status='approved',reasoning=? WHERE id=?").run(`Sliced into ${panels.length} storyboard panel(s).`,id);
-      return true;
-    }
+    const ext=docExt;
     let items=parseStoryboard(d.text,d.name);
     if(!items.length)throw new Error('No scene/shot IDs could be matched. Use IDs such as 1-1 in the storyboard rows, or name each loose image with its matching ID (for example 1-1.jpg).');
     if(['.xlsx','.xlsm'].includes(ext))items=await attachWorkbookImages(d.path,items);
