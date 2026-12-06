@@ -81,6 +81,9 @@
       }
       if (['Lunch', 'Camera Wrap', 'Crew Out'].includes(event.kind)) {
         const clock = event.start === event.end ? time(event.start) : duration(event);
+        if (event.kind === 'Lunch') {
+          return `<tr class="call lunch"><td colspan="4"></td><td>${clock}</td><td>Lunch</td></tr>`;
+        }
         return `<tr class="call"><td colspan="4"></td><td>${clock}</td><td>${esc(event.kind)}</td></tr>`;
       }
       return '';
@@ -117,25 +120,26 @@
       <style>
         @page{size:letter landscape;margin:.28in}
         *{box-sizing:border-box}
-        body{margin:0;color:#111;font:8pt/1.2 Rockwell,Georgia,serif}
+        body{margin:0;color:#111;font:7.5pt/1.12 Rockwell,Arial,sans-serif}
         .day-page{break-after:page;page-break-after:always}
         .day-page:last-child{break-after:auto;page-break-after:auto}
-        .masthead{display:grid;grid-template-columns:23% 45% 32%;align-items:center;min-height:.62in}
+        .masthead{display:grid;grid-template-columns:23% 45% 32%;align-items:center;min-height:.58in}
         .meta{font-weight:bold;line-height:1.28}.right{text-align:right}
-        .brand{text-align:center;font-size:15pt;font-weight:bold}.brand img{max-width:90%;max-height:.55in;object-fit:contain}
+        .brand{text-align:center;font-size:14pt;font-weight:bold}.brand img{max-width:90%;max-height:.50in;object-fit:contain}
         .source{text-align:center;height:12px;font-size:6pt;font-weight:bold;color:#555}
         .source.estimated{color:#f00}.warnings{color:#8a4b08;font:6pt Arial,sans-serif;padding:0 2px 3px}
         table{width:100%;border-collapse:collapse;table-layout:fixed}
         .c1{width:5%}.c2{width:18%}.c3{width:27%}.c4{width:11%}.c5{width:7%}.c6{width:32%}
-        th,td{border:1px solid #111;padding:3px 4px;vertical-align:top;white-space:pre-line}
-        th{height:17px;text-align:center;font-weight:bold}
+        th,td{border:1px solid #111;padding:2.5px 3px;vertical-align:top;white-space:pre-line}
+        th{height:16px;text-align:center;font-weight:bold;font-size:7.5pt}
         tr{break-inside:avoid;page-break-inside:avoid}
         .band td,.move td{background:#ccc;font-weight:bold;text-align:center;vertical-align:middle;border-top:2px solid #111;border-bottom:2px solid #111}
         .band td:nth-of-type(2),.move td:nth-of-type(2){font-weight:normal}
         .shoot td{color:#111}
         .shoot td:nth-of-type(2){color:#f00;font-weight:normal}.shoot td:nth-of-type(3){color:#f00;font-weight:bold}
-        .call td{height:15px;font-weight:bold;vertical-align:middle}.call td:nth-of-type(2){font-weight:normal}
-        .scene td{height:1.15in}
+        .call td{height:14px;font-weight:bold;vertical-align:middle}.call td:nth-of-type(2){font-weight:normal}
+        .lunch td{background:#F4B183;border-top:2px solid #111;border-bottom:2px solid #111}
+        .scene td{min-height:.72in}
         .frames,.cast{text-align:center}
         .description{text-align:center;vertical-align:middle;font-weight:bold}
         .requirements{vertical-align:top;font-weight:bold}

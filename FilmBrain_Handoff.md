@@ -114,7 +114,7 @@ All figures are **Los Angeles unless noted**, with 8 hours at straight time, 1.5
 
 ### Work completed
 - The renderer hydrates saved documents at startup and uses the same file-list renderer after import.
-- Schedule export is HTML-only. The desktop app creates a standalone HTML schedule; the Figma plugin captures the current schedule pages, including canvas edits, and embeds them in a standalone HTML file.
+- Schedule export is HTML-only. The desktop app creates a standalone HTML schedule with orange lunch bands; the Figma plugin captures the current schedule pages, including canvas edits, and embeds them in a standalone HTML file.
 - Added root launch instructions for the canonical checkout: `cd C:\Users\miles\filmbrain` then `npm start`.
 
 ### Verification
@@ -122,9 +122,9 @@ All figures are **Los Angeles unless noted**, with 8 hours at straight time, 1.5
 - `npm start` was run from `C:\Users\miles\filmbrain`; its Electron renderer loaded from that checkout. Startup logged Chromium cache-permission and development CSP warnings. The visual UI and full schedule creation/export workflow still need verification.
 
 ### Workspace and launch status
-- `C:\Users\miles\filmbrain` is the canonical checkout, on branch `main`. It includes two local commits ahead of `origin/main` plus the current HTML-only export changes.
+- `C:\Users\miles\filmbrain` is the canonical checkout, on branch `main`. Push intended changes from this checkout.
 - Pre-existing unrelated edits from before synchronization remain preserved in the local stash `preserve pre-existing local edits before canonical sync`; they have not been applied.
+- An older Copilot checkout still exists with uncommitted changes. It is not the launch path; it was preserved rather than deleted to avoid losing work.
 
 ### Next actions
 1. Verify the app visually and build/export a schedule through the UI.
-2. Commit and push the verified changes from the canonical checkout.

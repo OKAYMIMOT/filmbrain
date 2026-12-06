@@ -18,6 +18,7 @@ const html = renderScheduleHtml([{
       frames: [{ id: '6-1' }],
       requirements: ['Wardrobe #1', 'Wardrobe Change', 'Driver'],
     }] },
+    { kind: 'Lunch', start: '12:00', end: '13:00' },
     { kind: 'Camera Wrap', start: null, end: null },
   ],
 }], { title: '<TaylorMade>', address: '2103 SW Bridge Rd.', logoDataUrl: 'data:image/png;base64,ZmFrZQ==' });
@@ -37,6 +38,10 @@ assert.ok(html.includes('Wardrobe Change'));
 assert.ok(html.includes('STORYBOARD IMAGE'));
 assert.ok(html.includes('<th colspan="2">FRAMES</th>'));
 assert.ok(html.includes('<td colspan="4">Rory Tips Open / Ball Doc'));
+assert.ok(html.includes('class="call lunch"'));
+assert.ok(html.includes('12:00P'));
+assert.ok(html.includes('#F4B183'));
+assert.ok(html.includes('Lunch'));
 assert.ok(!html.includes('<TaylorMade>'));
 assert.ok(html.includes('@page{size:letter landscape'));
 
