@@ -119,7 +119,7 @@
           <thead><tr><th colspan="2">FRAMES</th><th>SCENE DESCRIPTION</th><th>CAST</th><th>TIMES</th><th>SCENE REQUIREMENTS</th></tr></thead>
           <tbody>${eventRows(day, artwork)}</tbody>
         </table>
-        <footer><span>${esc(info.adName ? `${info.adName} 1st AD${info.adPhone ? `  ${info.adPhone}` : ''}` : 'FILMBRAIN · SCHEDULE DRAFT')}</span><span>Page ${esc(day.number)}</span><span>${esc(info.generatedAt || new Date().toLocaleString('en-US'))}</span></footer>
+        <footer><span></span><span>Page ${esc(day.number)}</span><span></span></footer>
       </section>`;
     }).join('');
     return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
