@@ -1,8 +1,18 @@
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
+function extractHtmlText(html) {
+  const figma = [...String(html).matchAll(/<iframe\b[^>]*\bsrc\s*=\s*(["'])(.*?)\1/gi)]
+    .map(m => m[2].replace(/&amp;/g, '&'))
+    .find(src => /(?:figma\.com|figma\.com\/proto)/i.test(src));
+  const visible = String(html).replace(/<script\b[\s\S]*?<\/script>/gi, ' ').replace(/<style\b[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<(?:iframe|svg)\b[^>]*>[\s\S]*?<\/(?:iframe|svg)>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ').replace(/&nbsp;|&#160;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\s+/g, ' ').trim();
+  return `${figma ? `__FIGMA_STORYBOARD_URL__\t${figma}\n` : ''}${visible}`;
+}
+const figmaStoryboardUrl = text => String(text || '').match(/^__FIGMA_STORYBOARD_URL__\t(.+)$/m)?.[1] || '';
 async function extractText(file) {
   const ext = path.extname(file).toLowerCase();
   if (['.txt', '.fountain', '.md', '.csv', '.eml', '.json'].includes(ext)) return fs.readFileSync(file, 'utf8');
-  if (['.html','.htm'].includes(ext)) return fs.readFileSync(file,'utf8').replace(/<script\b[\s\S]*?<\/script>/gi,' ').replace(/<style\b[\s\S]*?<\/style>/gi,' ').replace(/<(?:iframe|svg)\b[^>]*>[\s\S]*?<\/(?:iframe|svg)>/gi,' ').replace(/<[^>]+>/g,' ').replace(/&nbsp;|&#160;/g,' ').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/\s+/g,' ').trim();
+  if (['.html','.htm'].includes(ext)) return extractHtmlText(fs.readFileSync(file,'utf8'));
   if (ext === '.fdx') {
     const xml = fs.readFileSync(file, 'utf8');
     const out = [];
@@ -46,14 +56,23 @@ async function extractText(file) {
 }
 async function ingest(db, key, file, ai) {
   const buf = fs.readFileSync(file), hash = crypto.createHash('sha256').update(buf).digest('hex');
-  const dup = db.prepare('SELECT id FROM documents WHERE hash=?').get(hash);
-  if (dup) return { id: dup.id, duplicate: true };
+  const dup = db.prepare('SELECT id,text FROM documents WHERE hash=?').get(hash);
+  if (dup) {
+    // Reprocess an already-added HTML Figma wrapper after upgrading the importer.
+    if (['.html','.htm'].includes(path.extname(file).toLowerCase())) {
+      const refreshed = await extractText(file), figmaUrl = figmaStoryboardUrl(refreshed);
+      if (figmaUrl && !figmaStoryboardUrl(dup.text)) db.prepare("UPDATE documents SET text=?,kind='storyboard',stage='pre-production',confidence=1,reasoning=?,summary=?,status='pending' WHERE id=?")
+        .run(refreshed,'Figma storyboard link detected. Connect Figma to import its frames.','Figma storyboard link detected. Frames are hosted by Figma.',dup.id);
+    }
+    return { id: dup.id, duplicate: true };
+  }
   const name = path.basename(file), text = await extractText(file);
   let c = { kind: 'other', stage: 'unknown', confidence: 0, reasoning: 'Image or empty file: needs manual classification.', summary: '' };
-  if (text.trim()) c = await ai.classify(key, name, text);
+  if (figmaStoryboardUrl(text)) c = {kind:'storyboard',stage:'pre-production',confidence:1,reasoning:'Figma storyboard link detected. The HTML file points to a live Figma board; connect Figma to import its frames.',summary:'Figma storyboard link detected. Frames are hosted by Figma.'};
+  else if (text.trim()) c = await ai.classify(key, name, text);
   const id = db.prepare('INSERT INTO documents(name,path,hash,text,kind,stage,confidence,reasoning,summary) VALUES(?,?,?,?,?,?,?,?,?)')
     .run(name, file, hash, text, c.kind, c.stage, c.confidence, c.reasoning, c.summary).lastInsertRowid;
   db.prepare('INSERT INTO history(action,detail) VALUES(?,?)').run('ingest', `${name} -> ${c.kind} (${c.confidence})`);
   return { id, duplicate: false };
 }
-module.exports = { ingest, extractText };
+module.exports = { ingest, extractText, extractHtmlText, figmaStoryboardUrl };

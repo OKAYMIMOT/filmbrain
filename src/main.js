@@ -1,5 +1,5 @@
 const { app, BrowserWindow, ipcMain, safeStorage, shell } = require('electron'); const path = require('path');
-const open = require('./db'), ai = require('./ai'), rules = require('./rules'), { ingest } = require('./ingest'), { parseScript } = require('./script');
+const open = require('./db'), ai = require('./ai'), rules = require('./rules'), { ingest, figmaStoryboardUrl } = require('./ingest'), { parseScript } = require('./script');
 const google = require('./google');
 const { parseStoryboard, isStoryboard } = require('./production_input');
 const hybrid = { classify: async (k, n, t) => { const r = rules.classify(n, t); if (!k || r.confidence >= 0.8) return r; try { return await ai.classify(k, n, t); } catch { return r; } } };
@@ -64,6 +64,11 @@ ipcMain.handle('reject', wrap(id => db.prepare("UPDATE documents SET status='rej
 // Approving a script parses it into scenes (deterministic), then proposes elements via AI.
 ipcMain.handle('approve', wrap(async id => {
   const d = db.prepare('SELECT * FROM documents WHERE id=?').get(id);
+  if (figmaStoryboardUrl(d.text)) {
+    db.prepare("UPDATE documents SET kind='storyboard',stage='pre-production',status='approved',reasoning='Figma storyboard link saved. Frame import requires Figma access.' WHERE id=?").run(id);
+    db.prepare('INSERT INTO history(action,detail) VALUES(?,?)').run('approve', `${d.name} (Figma storyboard link)`);
+    return true;
+  }
   if (d.kind === 'storyboard' || isStoryboard(d.name,d.text)) {
     const items=parseStoryboard(d.text,d.name); if(!items.length) throw new Error('No storyboard scene/shot rows found. Expected rows such as 1-1 or 12-3.');
     if(d.kind!=='storyboard') db.prepare("UPDATE documents SET kind='storyboard',stage='pre-production' WHERE id=?").run(id);
