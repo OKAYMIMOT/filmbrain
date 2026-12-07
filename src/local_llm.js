@@ -354,8 +354,41 @@ async function interpretScheduleInstruction(userDataPath, instruction, days, inf
   }
 }
 
+async function matchPanelsWithVision(panels, scenes) {
+  const withImages = panels.map((p, i) => ({ ...p, index: i })).filter(p => p.dataUrl);
+  if (!withImages.length) return null;
+  const url = process.env.FILMBRAIN_VISION_URL || 'http://127.0.0.1:11434/v1/chat/completions';
+  const model = process.env.FILMBRAIN_VISION_MODEL || 'qwen2.5vl';
+  const sceneList = scenes.map(s => ({ number: s.number, location: s.location || '', description: String(s.description || s.heading || '').slice(0, 140) }));
+  const content = [
+    { type: 'text', text: `Match each storyboard panel image (labeled by panelIndex) to the best matching scene number.\nReturn ONLY valid JSON: {"matches":[{"panelIndex":0,"scene":"9-1"}]}\nScenes: ${JSON.stringify(sceneList)}` },
+    ...withImages.slice(0, 16).flatMap(p => [
+      { type: 'text', text: `panelIndex ${p.index}${p.shotId ? ` (shotId: ${p.shotId})` : ''}${p.caption ? ` (caption: ${p.caption})` : ''}:` },
+      { type: 'image_url', image_url: { url: p.dataUrl } }
+    ])
+  ];
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model, temperature: 0.1, max_tokens: 500, messages: [{ role: 'user', content }] }),
+      signal: AbortSignal.timeout(8000)
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const text = data?.choices?.[0]?.message?.content || '';
+    const parsed = extractJsonObject(text);
+    return Array.isArray(parsed.matches) ? parsed.matches : null;
+  } catch {
+    return null;
+  }
+}
+
 async function matchPanelsWithLlm(userDataPath, panels, scenes) {
-  if (!findInstalledModel(userDataPath) || !panels?.length || !scenes?.length) return null;
+  if (!panels?.length || !scenes?.length) return null;
+  const visionMatches = await matchPanelsWithVision(panels, scenes);
+  if (visionMatches?.length) return visionMatches;
+  if (!findInstalledModel(userDataPath)) return null;
   const { context, session } = await getSession(userDataPath);
   try {
     const panelList = panels.map((p, i) => ({
