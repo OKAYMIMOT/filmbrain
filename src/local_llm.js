@@ -110,6 +110,7 @@ function cloneDays(days) {
 }
 
 function normSceneId(val) {
+  if (val && typeof val === 'object') return String(val.number ?? val.scene ?? '').trim().toUpperCase();
   return String(val ?? '').trim().toUpperCase();
 }
 
@@ -153,7 +154,7 @@ function applyScheduleEdits(daysInput, infoInput = {}, actions = []) {
       const toDayNum = Number(act.toDay);
       let movedScene = null;
       for (const d of days) {
-        const idx = (d.scenes || []).findIndex(s => normSceneId(s.number) === targetId);
+        const idx = (d.scenes || []).findIndex(s => normSceneId(s) === targetId);
         if (idx !== -1) {
           movedScene = d.scenes.splice(idx, 1)[0];
           break;
@@ -169,14 +170,14 @@ function applyScheduleEdits(daysInput, infoInput = {}, actions = []) {
         dest.scenes = dest.scenes || [];
         let insertIdx = act.position === 'start' ? 0 : dest.scenes.length;
         if (act.afterScene != null) {
-          const afterIdx = dest.scenes.findIndex(s => normSceneId(s.number) === normSceneId(act.afterScene));
+          const afterIdx = dest.scenes.findIndex(s => normSceneId(s) === normSceneId(act.afterScene));
           if (afterIdx !== -1) insertIdx = afterIdx + 1;
         } else if (act.beforeScene != null) {
-          const beforeIdx = dest.scenes.findIndex(s => normSceneId(s.number) === normSceneId(act.beforeScene));
+          const beforeIdx = dest.scenes.findIndex(s => normSceneId(s) === normSceneId(act.beforeScene));
           if (beforeIdx !== -1) insertIdx = beforeIdx;
         }
         dest.scenes.splice(insertIdx, 0, movedScene);
-        applied.push(`Moved scene ${movedScene.number} to Day ${dest.number}`);
+        applied.push(`Moved scene ${normSceneId(movedScene)} to Day ${dest.number}`);
       }
     } else if (type === 'swap_scenes' && act.sceneA != null && act.sceneB != null) {
       const idA = normSceneId(act.sceneA);
@@ -257,12 +258,16 @@ function summarizeScheduleForPrompt(days, info) {
       day: d.number,
       date: d.date || '',
       call: d.call || d.timing?.call || '',
-      scenes: (d.scenes || []).map(s => ({
-        scene: s.number,
-        location: s.location || '',
-        int_ext: s.int_ext || '',
-        day_night: s.day_night || ''
-      }))
+      scenes: (d.scenes || []).map(s =>
+        typeof s === 'object' && s
+          ? {
+              scene: s.number ?? s.scene ?? '',
+              location: s.location || '',
+              int_ext: s.int_ext || '',
+              day_night: s.day_night || ''
+            }
+          : { scene: String(s ?? ''), location: '', int_ext: '', day_night: '' }
+      )
     }))
   };
 }
