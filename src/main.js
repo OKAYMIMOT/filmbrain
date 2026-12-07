@@ -57,10 +57,12 @@ ipcMain.handle('googleDisconnect', wrap(async () => {
   db.prepare("DELETE FROM settings WHERE key='google_auth'").run(); db.prepare("DELETE FROM settings WHERE key='google_sheet_id'").run(); return true;
 }));
 ipcMain.handle('googleWriteSchedule', wrap(async ({days,info}={}) => {
-  if(!Array.isArray(days))throw new Error('Build a schedule before saving it to Google Sheets.');
+  const fullDays = loadDays();
+  const targetDays = fullDays.length ? fullDays : days;
+  if(!Array.isArray(targetDays) || !targetDays.length)throw new Error('Build a schedule before saving it to Google Sheets.');
   const auth = readGoogleAuth(); if (!auth) throw new Error('Connect Google Sheets first.');
   const currentId = db.prepare("SELECT value FROM settings WHERE key='google_sheet_id'").get()?.value;
-  const result = await google.writeSchedule(auth, googleClientId(), currentId, days, info||{}, googleClientSecret());
+  const result = await google.writeSchedule(auth, googleClientId(), currentId, targetDays, info||{}, googleClientSecret());
   saveGoogleAuth(result.auth);
   db.prepare("INSERT OR REPLACE INTO settings VALUES('google_sheet_id',?)").run(result.spreadsheetId);
   await shell.openExternal(result.url); return { url:result.url };
