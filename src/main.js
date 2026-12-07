@@ -418,7 +418,9 @@ const loadScenes = () => db.prepare("SELECT s.*,d.kind source_kind,d.name source
             if (best && bestScore >= 1) { best.used = true; fr.imageDataUrl = best.dataUrl; continue; }
             const sceneNum = key.split('-')[0];
             const byScene = sceneNum ? pool.find(c => !c.used && c.words.has(sceneNum)) : null;
-            if (byScene) { byScene.used = true; fr.imageDataUrl = byScene.dataUrl; }
+            if (byScene) { byScene.used = true; fr.imageDataUrl = byScene.dataUrl; continue; }
+            const next = pool.find(c => !c.used);
+            if (next) { next.used = true; fr.imageDataUrl = next.dataUrl; }
           }
         }
       }
