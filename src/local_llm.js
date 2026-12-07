@@ -1,0 +1,321 @@
+const fs = require('fs');
+const path = require('path');
+const https = require('https');
+
+const DEFAULT_MODEL_NAME = 'qwen2.5-3b-instruct-q4_k_m.gguf';
+const DEFAULT_MODEL_URL =
+  'https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf';
+
+let cachedLlama = null;
+let cachedModel = null;
+let cachedModelPath = null;
+
+function modelsDir(userDataPath) {
+  return path.join(userDataPath, 'models');
+}
+
+function findInstalledModel(userDataPath) {
+  const dir = modelsDir(userDataPath);
+  if (!fs.existsSync(dir)) return null;
+  const preferred = path.join(dir, DEFAULT_MODEL_NAME);
+  if (fs.existsSync(preferred) && fs.statSync(preferred).size > 100_000_000) {
+    return preferred;
+  }
+  const files = fs.readdirSync(dir).filter(f => f.toLowerCase().endsWith('.gguf'));
+  for (const f of files) {
+    const full = path.join(dir, f);
+    if (fs.statSync(full).size > 100_000_000) return full;
+  }
+  return null;
+}
+
+function getModelStatus(userDataPath) {
+  const modelPath = findInstalledModel(userDataPath);
+  if (!modelPath) {
+    return {
+      installed: false,
+      modelName: DEFAULT_MODEL_NAME,
+      modelPath: path.join(modelsDir(userDataPath), DEFAULT_MODEL_NAME),
+      sizeBytes: 0
+    };
+  }
+  return {
+    installed: true,
+    modelName: path.basename(modelPath),
+    modelPath,
+    sizeBytes: fs.statSync(modelPath).size
+  };
+}
+
+function downloadFile(url, destPath, onProgress) {
+  return new Promise((resolve, reject) => {
+    const dir = path.dirname(destPath);
+    fs.mkdirSync(dir, { recursive: true });
+    const partPath = `${destPath}.part`;
+
+    const request = (currentUrl, redirects = 0) => {
+      if (redirects > 8) return reject(new Error('Too many redirects while downloading model.'));
+      https
+        .get(currentUrl, { headers: { 'User-Agent': 'FilmBrain/1.0' } }, res => {
+          if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+            res.resume();
+            return request(res.headers.location, redirects + 1);
+          }
+          if (res.statusCode !== 200) {
+            res.resume();
+            return reject(new Error(`Model download failed with HTTP ${res.statusCode}`));
+          }
+          const total = Number(res.headers['content-length'] || 0);
+          let received = 0;
+          const out = fs.createWriteStream(partPath);
+          res.on('data', chunk => {
+            received += chunk.length;
+            if (onProgress) {
+              const percent = total > 0 ? Math.min(100, Math.round((received / total) * 100)) : 0;
+              onProgress({ received, total, percent });
+            }
+          });
+          res.pipe(out);
+          out.on('finish', () => {
+            out.close(() => {
+              fs.renameSync(partPath, destPath);
+              resolve(destPath);
+            });
+          });
+          out.on('error', err => {
+            try { fs.unlinkSync(partPath); } catch {}
+            reject(err);
+          });
+        })
+        .on('error', err => {
+          try { fs.unlinkSync(partPath); } catch {}
+          reject(err);
+        });
+    };
+
+    request(url);
+  });
+}
+
+async function downloadDefaultModel(userDataPath, onProgress) {
+  const dest = path.join(modelsDir(userDataPath), DEFAULT_MODEL_NAME);
+  if (fs.existsSync(dest) && fs.statSync(dest).size > 100_000_000) {
+    return dest;
+  }
+  return downloadFile(DEFAULT_MODEL_URL, dest, onProgress);
+}
+
+function cloneDays(days) {
+  return JSON.parse(JSON.stringify(Array.isArray(days) ? days : []));
+}
+
+function normSceneId(val) {
+  return String(val ?? '').trim().toUpperCase();
+}
+
+function applyScheduleEdits(daysInput, infoInput = {}, actions = []) {
+  const days = cloneDays(daysInput);
+  const info = { ...(infoInput || {}) };
+  const applied = [];
+
+  for (const act of Array.isArray(actions) ? actions : []) {
+    if (!act || typeof act !== 'object') continue;
+    const type = String(act.type || '').trim();
+
+    if (type === 'set_crew_call' && act.time) {
+      const time = String(act.time).trim();
+      if (act.day != null) {
+        const d = days.find(x => Number(x.number) === Number(act.day));
+        if (d) {
+          d.call = time;
+          if (d.timing && typeof d.timing === 'object') d.timing.call = time;
+          applied.push(`Set Day ${d.number} crew call to ${time}`);
+        }
+      } else {
+        info.call = time;
+        for (const d of days) {
+          d.call = time;
+          if (d.timing && typeof d.timing === 'object') d.timing.call = time;
+        }
+        applied.push(`Set crew call to ${time}`);
+      }
+    } else if (type === 'set_project_title' && act.title) {
+      info.title = String(act.title).trim();
+      applied.push(`Renamed project to "${info.title}"`);
+    } else if (type === 'set_day_date' && act.day != null && act.date) {
+      const d = days.find(x => Number(x.number) === Number(act.day));
+      if (d) {
+        d.date = String(act.date).trim();
+        applied.push(`Set Day ${d.number} date to ${d.date}`);
+      }
+    } else if (type === 'move_scene' && act.scene && act.toDay != null) {
+      const targetId = normSceneId(act.scene);
+      const toDayNum = Number(act.toDay);
+      let movedScene = null;
+      for (const d of days) {
+        const idx = (d.scenes || []).findIndex(s => normSceneId(s.number) === targetId);
+        if (idx !== -1) {
+          movedScene = d.scenes.splice(idx, 1)[0];
+          break;
+        }
+      }
+      if (movedScene) {
+        let dest = days.find(x => Number(x.number) === toDayNum);
+        if (!dest) {
+          dest = { number: toDayNum, date: '', scenes: [] };
+          days.push(dest);
+          days.sort((a, b) => Number(a.number) - Number(b.number));
+        }
+        dest.scenes = dest.scenes || [];
+        if (act.position === 'start') dest.scenes.unshift(movedScene);
+        else dest.scenes.push(movedScene);
+        applied.push(`Moved scene ${movedScene.number} to Day ${dest.number}`);
+      }
+    } else if (type === 'swap_days' && act.dayA != null && act.dayB != null) {
+      const a = days.find(x => Number(x.number) === Number(act.dayA));
+      const b = days.find(x => Number(x.number) === Number(act.dayB));
+      if (a && b && a !== b) {
+        const tmp = a.scenes;
+        a.scenes = b.scenes;
+        b.scenes = tmp;
+        applied.push(`Swapped Day ${a.number} and Day ${b.number}`);
+      }
+    } else if (type === 'group_by_location') {
+      const targets =
+        act.day != null ? days.filter(x => Number(x.number) === Number(act.day)) : days;
+      for (const d of targets) {
+        const order = [];
+        const buckets = new Map();
+        for (const s of d.scenes || []) {
+          const loc = String(s.location || 'UNKNOWN').trim().toUpperCase();
+          if (!buckets.has(loc)) {
+            buckets.set(loc, []);
+            order.push(loc);
+          }
+          buckets.get(loc).push(s);
+        }
+        d.scenes = order.flatMap(loc => buckets.get(loc));
+      }
+      applied.push(
+        act.day != null
+          ? `Grouped Day ${act.day} scenes by location`
+          : 'Grouped scenes by location'
+      );
+    } else if (type === 'update_scene_note' && act.scene && act.note != null) {
+      const targetId = normSceneId(act.scene);
+      for (const d of days) {
+        const sc = (d.scenes || []).find(s => normSceneId(s.number) === targetId);
+        if (sc) {
+          sc.notes = String(act.note).trim();
+          applied.push(`Updated note on scene ${sc.number}`);
+          break;
+        }
+      }
+    }
+  }
+
+  const cleanedDays = days
+    .filter(d => Array.isArray(d.scenes) && d.scenes.length > 0)
+    .map((d, i) => ({ ...d, number: i + 1 }));
+
+  return { days: cleanedDays, info, applied };
+}
+
+function summarizeScheduleForPrompt(days, info) {
+  return {
+    project: {
+      title: info?.title || '',
+      call: info?.call || '',
+      date: info?.date || ''
+    },
+    days: (days || []).map(d => ({
+      day: d.number,
+      date: d.date || '',
+      call: d.call || d.timing?.call || '',
+      scenes: (d.scenes || []).map(s => ({
+        scene: s.number,
+        location: s.location || '',
+        int_ext: s.int_ext || '',
+        day_night: s.day_night || ''
+      }))
+    }))
+  };
+}
+
+function extractJsonObject(raw) {
+  const text = String(raw || '').trim();
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1].trim() : text;
+  const start = candidate.indexOf('{');
+  const end = candidate.lastIndexOf('}');
+  if (start === -1 || end === -1 || end <= start) {
+    throw new Error('Local model did not return valid JSON.');
+  }
+  return JSON.parse(candidate.slice(start, end + 1));
+}
+
+async function getSession(userDataPath) {
+  const modelPath = findInstalledModel(userDataPath);
+  if (!modelPath) {
+    throw new Error('Local model is not installed yet. Click "Download Local AI" first.');
+  }
+  const { getLlama, LlamaChatSession } = await import('node-llama-cpp');
+  if (!cachedLlama) cachedLlama = await getLlama();
+  if (!cachedModel || cachedModelPath !== modelPath) {
+    if (cachedModel) await cachedModel.dispose().catch(() => {});
+    cachedModel = await cachedLlama.loadModel({ modelPath });
+    cachedModelPath = modelPath;
+  }
+  const context = await cachedModel.createContext({ contextSize: 4096 });
+  return {
+    context,
+    session: new LlamaChatSession({ contextSequence: context.getSequence() })
+  };
+}
+
+async function interpretScheduleInstruction(userDataPath, instruction, days, info) {
+  const { context, session } = await getSession(userDataPath);
+  try {
+    const summaryJson = JSON.stringify(summarizeScheduleForPrompt(days, info));
+    const prompt = [
+      'You are FilmBrain\'s local scheduling assistant.',
+      'Convert the user\'s instruction into a JSON object with this exact shape:',
+      '{"summary":"short description of changes","actions":[...]}',
+      '',
+      'Allowed action types:',
+      '- {"type":"set_crew_call","time":"7:30 AM","day":1} (omit "day" to apply to all days)',
+      '- {"type":"set_project_title","title":"New Title"}',
+      '- {"type":"set_day_date","day":1,"date":"2026-05-12"}',
+      '- {"type":"move_scene","scene":"9","toDay":2,"position":"start"} ("position" is "start" or "end")',
+      '- {"type":"swap_days","dayA":1,"dayB":2}',
+      '- {"type":"group_by_location","day":1} (omit "day" to group all days)',
+      '- {"type":"update_scene_note","scene":"9","note":"Bring extra batteries"}',
+      '',
+      'Return ONLY valid JSON. Do not include any extra text.',
+      '',
+      `Current schedule: ${summaryJson}`,
+      `User instruction: ${instruction}`
+    ].join('\n');
+
+    const response = await session.prompt(prompt, {
+      temperature: 0.1,
+      maxTokens: 700
+    });
+    const parsed = extractJsonObject(response);
+    return {
+      summary: String(parsed.summary || 'Applied schedule edits'),
+      actions: Array.isArray(parsed.actions) ? parsed.actions : []
+    };
+  } finally {
+    await context.dispose().catch(() => {});
+  }
+}
+
+module.exports = {
+  DEFAULT_MODEL_NAME,
+  getModelStatus,
+  downloadDefaultModel,
+  applyScheduleEdits,
+  interpretScheduleInstruction,
+  extractJsonObject
+};

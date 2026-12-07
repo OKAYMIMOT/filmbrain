@@ -379,3 +379,31 @@ ipcMain.handle('applyNotes', wrap(({ proposedDays, addedElements }) => {
   db.prepare('INSERT INTO history(action,detail) VALUES(?,?)').run('applyNotes', `${proposedDays.length} days updated`);
   return true;
 }));
+
+// ---- Local LLM Schedule Direction ----
+const localLlm = require('./local_llm');
+ipcMain.handle('llmStatus', wrap(() => localLlm.getModelStatus(app.getPath('userData'))));
+ipcMain.handle('llmDownload', wrap(async event => {
+  const modelPath = await localLlm.downloadDefaultModel(app.getPath('userData'), progress => {
+    try { event.sender.send('llmDownloadProgress', progress); } catch {}
+  });
+  return { installed: true, modelPath };
+}));
+ipcMain.handle('llmEditSchedule', wrap(async ({ instruction, info } = {}) => {
+  db_ready();
+  const days = loadDays();
+  if (!days.length) throw new Error('Build a schedule first before giving AI directions.');
+  if (!String(instruction || '').trim()) throw new Error('Enter an instruction first.');
+  const { summary, actions } = await localLlm.interpretScheduleInstruction(
+    app.getPath('userData'),
+    instruction,
+    days,
+    info || {}
+  );
+  const edited = localLlm.applyScheduleEdits(days, info || {}, actions);
+  db.exec('DELETE FROM shoot_days');
+  const ins = db.prepare('INSERT INTO shoot_days(number,date,json) VALUES(?,?,?)');
+  db.transaction(() => edited.days.forEach(d => ins.run(d.number, d.date || '', JSON.stringify(d))))();
+  db.prepare('INSERT INTO history(action,detail) VALUES(?,?)').run('llmEdit', summary);
+  return { summary, applied: edited.applied, days: edited.days, info: edited.info };
+}));
