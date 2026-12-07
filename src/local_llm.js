@@ -186,7 +186,8 @@ function applyScheduleEdits(daysInput, infoInput = {}, actions = []) {
       let locB = null;
       for (const d of days) {
         for (let i = 0; i < (d.scenes || []).length; i++) {
-          const sid = normSceneId(d.scenes[i].number);
+          const raw = d.scenes[i];
+          const sid = normSceneId(typeof raw === 'object' && raw ? (raw.number ?? raw.scene ?? '') : raw);
           if (!locA && sid === idA) locA = { d, i };
           else if (!locB && sid === idB) locB = { d, i };
         }
