@@ -315,7 +315,11 @@ async function interpretScheduleInstruction(userDataPath, instruction, days, inf
   try {
     const summaryJson = JSON.stringify(summarizeScheduleForPrompt(days, info));
     const prompt = [
-      'You are FilmBrain\'s local scheduling assistant.',
+      'You are FilmBrain\'s expert 1st AD and scheduling assistant.',
+      'Your job is to keep the shooting schedule clean, well-formatted, and logically timed:',
+      '- Group scenes by location when possible to minimize company moves and save time.',
+      '- Respect day/night transitions, crew call times, and total shoot-day hours.',
+      '- Keep scene numbers, location names, and notes cleanly formatted (no broken words or messy spacing).',
       'Convert the user\'s instruction into a JSON object with this exact shape:',
       '{"summary":"short description of changes","actions":[...]}',
       '',
