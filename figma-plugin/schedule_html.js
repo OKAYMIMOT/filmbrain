@@ -130,7 +130,7 @@
         .day-page{break-after:page;page-break-after:always}
         .day-page:last-child{break-after:auto;page-break-after:auto}
         .masthead{display:grid;grid-template-columns:23% 45% 32%;align-items:center;min-height:.58in}
-        .meta{font-weight:bold;line-height:1.28}.right{text-align:right;word-break:normal;overflow-wrap:break-word}
+        .meta{font-weight:bold;line-height:1.28}.right{text-align:right;word-break:normal;overflow-wrap:normal;hyphens:none}
         .brand{text-align:center;font-size:14pt;font-weight:bold}.brand img{max-width:90%;max-height:.50in;object-fit:contain}
         .source{text-align:center;height:12px;font-size:6pt;font-weight:bold;color:#555}
         .source.estimated{color:#f00}.warnings{color:#8a4b08;font:6pt Arial,sans-serif;padding:0 2px 3px}

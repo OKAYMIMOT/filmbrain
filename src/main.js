@@ -84,8 +84,9 @@ async function sliceStoryboardImage(filePath) {
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         const w = c === cols - 1 ? width - c * panelW : panelW, h = r === rows - 1 ? height - r * panelH : panelH;
-        const crop = img.crop({ x: c * panelW, y: r * panelH, width: w, height: h });
-        if (!crop.isEmpty()) panels.push({ crop, w, h });
+        const padX = Math.round(w * 0.03), padY = Math.round(h * 0.03);
+        const crop = img.crop({ x: c * panelW + padX, y: r * panelH + padY, width: Math.max(20, w - padX * 2), height: Math.max(20, h - padY * 2) });
+        if (!crop.isEmpty()) panels.push({ crop, w: Math.max(20, w - padX * 2), h: Math.max(20, h - padY * 2) });
       }
     }
   }
