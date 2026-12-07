@@ -356,7 +356,7 @@ ipcMain.handle('stage', wrap(() => {
 const { schedule } = require('./scheduler'), { sunTimes } = require('./sun'), { callSheetHTML } = require('./callsheet'), { fetchWeather } = require('./weather'), { estimateDayTiming } = require('./grading');
 const db_ready = () => db.exec("CREATE TABLE IF NOT EXISTS shoot_days(id INTEGER PRIMARY KEY, number INTEGER, date TEXT, json TEXT)");
 const loadScenes = () => db.prepare("SELECT s.*,d.kind source_kind,d.name source_name FROM scenes s JOIN documents d ON d.id=s.doc_id WHERE d.status='approved' AND d.kind IN ('script','storyboard') ORDER BY d.id,s.id").all().map(s => ({ ...s, characters: JSON.parse(s.characters || '[]'), frames:JSON.parse(s.frames||'[]'), requirements:JSON.parse(s.requirements||'[]') }));
-  ipcMain.handle('schedule', wrap(o => { db_ready(); const sc = loadScenes(); const importedDoc=db.prepare("SELECT id,schedule_json FROM documents WHERE status='approved' AND schedule_json IS NOT NULL ORDER BY id DESC LIMIT 1").get(); if (!sc.length&&!importedDoc) throw new Error('Add production attachments and approve them. A screenplay is optional.');
+  ipcMain.handle('schedule', wrap(async o => { db_ready(); const sc = loadScenes(); const importedDoc=db.prepare("SELECT id,schedule_json FROM documents WHERE status='approved' AND schedule_json IS NOT NULL ORDER BY id DESC LIMIT 1").get(); if (!sc.length&&!importedDoc) throw new Error('Add production attachments and approve them. A screenplay is optional.');
   const hasBoards=sc.some(s=>s.source_kind==='storyboard');
   let r;
   if(importedDoc){const importedScenes=sc.filter(s=>Number(s.doc_id)!==Number(importedDoc.id));const days=buildDaysFromSchedule(JSON.parse(importedDoc.schedule_json),importedScenes,o);r={days,warnings:days.flatMap(d=>(d.warnings||[]).map(w=>`Day ${d.number}: ${w}`))}}
@@ -371,6 +371,32 @@ const loadScenes = () => db.prepare("SELECT s.*,d.kind source_kind,d.name source
       const item = typeof p === 'string' ? { shotId: '', caption: '', dataUrl: p } : p;
       if (item.shotId && !byId.has(item.shotId)) byId.set(item.shotId, item.dataUrl);
       else if (item.dataUrl) pool.push({ ...item, used: false, words: words(item.caption) });
+    }
+    if (pool.length) {
+      const allFrames = [];
+      for (const d of r.days || []) {
+        for (const ev of d.events || []) {
+          if (ev.kind !== 'SHOOT') continue;
+          for (const scItem of ev.scenes || []) {
+            for (const fr of scItem.frames || []) {
+              if (!fr.imageDataUrl && fr.id) {
+                allFrames.push({ number: fr.id, location: scItem.heading || '', description: fr.description || '' });
+              }
+            }
+          }
+        }
+      }
+      const llmMatches = await require('./local_llm').matchPanelsWithLlm(app.getPath('userData'), pool, allFrames);
+      if (Array.isArray(llmMatches)) {
+        for (const m of llmMatches) {
+          const cand = pool[m.panelIndex];
+          const key = String(m.scene || '').trim().replace(/[.\s]+/g, '-').toUpperCase();
+          if (cand && !cand.used && key && !byId.has(key)) {
+            byId.set(key, cand.dataUrl);
+            cand.used = true;
+          }
+        }
+      }
     }
     for (const d of r.days || []) {
       for (const ev of d.events || []) {
