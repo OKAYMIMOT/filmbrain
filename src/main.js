@@ -32,7 +32,7 @@ ipcMain.handle('setKey', wrap(k => {
   return db.prepare("INSERT OR REPLACE INTO settings VALUES('api_key',?)").run(val) && true;
 }));
 // Desktop OAuth clients are public identifiers; never put a client secret in this app.
-const googleClientId = () => process.env.FILMBRAIN_GOOGLE_CLIENT_ID || '820418244904-f7lqu117engjl9cjnspo8vqda2c4a92r.apps.googleusercontent.com';
+const googleClientId = () => process.env.FILMBRAIN_GOOGLE_CLIENT_ID || '820418244904-40ppqip1tdkhcsvfh2t4rh820dljkv0t.apps.googleusercontent.com';
 const googleClientSecret = () => process.env.FILMBRAIN_GOOGLE_CLIENT_SECRET || setting('google_client_secret', '');
 const saveGoogleAuth = auth => {
   if (!safeStorage.isEncryptionAvailable()) throw new Error('Secure token storage is unavailable on this device.');
