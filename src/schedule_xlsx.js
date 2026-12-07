@@ -90,14 +90,25 @@ function makeDay(day,info,total){
         if(changes.length){const change=add(['','','','','',changes.join('\n')],[0,0,0,0,0,14]);styleRows[change-1].height=18;}
         const imageFrames=fr.filter(frame=>frame.imageDataUrl);
         const imgW=185,imgH=82,gap=6;
-        const imgBlockPx=imageFrames.length?imageFrames.length*imgH+(imageFrames.length+1)*gap:0;
+        const firstChunk=imageFrames.slice(0,2);
+        const imgBlockPx=firstChunk.length?firstChunk.length*imgH+(firstChunk.length+1)*gap:0;
         const textLines=Math.max(frameText.split('\n').length,desc.split('\n').length,(s.characters||[]).length,other.length,1);
         const rowHeight=Math.max(72,16*textLines,Math.ceil(imgBlockPx*0.75));
         styleRows[n-1].height=rowHeight;
-        imageFrames.forEach((frame,index)=>{
+        firstChunk.forEach((frame,index)=>{
           const image=imageData(frame.imageDataUrl);
           images.push({row:n-1,column:1,x:12,y:gap+index*(imgH+gap),width:imgW,height:imgH,name:frame.id,...image});
         });
+        for(let offset=2;offset<imageFrames.length;offset+=2){
+          const chunk=imageFrames.slice(offset,offset+2);
+          const contRow=add(['','','','','',''],[8,8,9,8,10,11]);
+          const chunkPx=chunk.length*imgH+(chunk.length+1)*gap;
+          styleRows[contRow-1].height=Math.max(72,Math.ceil(chunkPx*0.75));
+          chunk.forEach((frame,index)=>{
+            const image=imageData(frame.imageDataUrl);
+            images.push({row:contRow-1,column:1,x:12,y:gap+index*(imgH+gap),width:imgW,height:imgH,name:frame.id,...image});
+          });
+        }
       }
       activeSet=null;continue;
     }

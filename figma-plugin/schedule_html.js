@@ -141,6 +141,7 @@
         th,td{border:1px solid #111;padding:2.5px 3px;vertical-align:top;white-space:pre-line;word-break:normal;overflow-wrap:break-word}
         th{height:16px;text-align:center;font-weight:bold;font-size:7.5pt}
         tr{break-inside:avoid;page-break-inside:avoid}
+        tr.scene{break-inside:auto;page-break-inside:auto}
         .band td,.move td{background:#ccc;font-weight:bold;text-align:center;vertical-align:middle;border-top:2px solid #111;border-bottom:2px solid #111}
         .band td:nth-of-type(2),.move td:nth-of-type(2){font-weight:normal}
         .shoot td{color:#111}
@@ -151,7 +152,7 @@
         .frames,.cast{text-align:center}
         .description{text-align:center;vertical-align:middle;font-weight:bold}
         .requirements{vertical-align:top;font-weight:bold}
-        .frame-slot{min-height:.88in;max-height:1.25in;display:flex;align-items:center;justify-content:center;overflow:hidden;margin-bottom:4px}
+        .frame-slot{min-height:.88in;max-height:1.25in;display:flex;align-items:center;justify-content:center;overflow:hidden;margin-bottom:4px;break-inside:avoid;page-break-inside:avoid}
         .frame-slot:last-child{margin-bottom:0}
         .frame-slot img{width:100%;height:100%;max-height:1.25in;object-fit:contain;border-radius:2px}
         .wardrobe{background:#93c47d;font-weight:bold;text-align:center;margin:3px -2px 0;padding:2px}.wardrobe-change{background:#b6d7a8;font-weight:bold;text-align:center;margin:3px -2px 0;padding:2px}
