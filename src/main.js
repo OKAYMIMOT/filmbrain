@@ -370,7 +370,8 @@ const loadScenes = () => db.prepare("SELECT s.*,d.kind source_kind,d.name source
     const pool = [];
     for (const p of loosePanels) {
       const item = typeof p === 'string' ? { shotId: '', caption: '', dataUrl: p } : p;
-      if (item.shotId && !byId.has(item.shotId)) byId.set(item.shotId, item.dataUrl);
+      const normId = String(item.shotId || '').trim().replace(/[.\s]+/g, '-').toUpperCase();
+      if (normId && !byId.has(normId)) byId.set(normId, item.dataUrl);
       else if (item.dataUrl) pool.push({ ...item, used: false, words: words(item.caption) });
     }
     if (pool.length) {

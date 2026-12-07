@@ -108,8 +108,8 @@ async function extractText(file) {
       const Tesseract=require('tesseract.js');
       const {data:{text}}=await Tesseract.recognize(file,'eng');
       const lines=String(text||'').split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
-      const idLine=lines.find(l=>/\b\d{1,3}[A-Z]?\s*-\s*\d{1,3}[A-Z]?\b/i.test(l));
-      const m=idLine?.match(/\b(\d{1,3}[A-Z]?)\s*-\s*(\d{1,3}[A-Z]?)\b/i);
+      const idLine=lines.find(l=>/\b\d{1,3}[A-Z]?[-.\s]+\d{1,3}[A-Z]?\b/i.test(l));
+      const m=idLine?.match(/\b(\d{1,3}[A-Z]?)[-.\s]+(\d{1,3}[A-Z]?)\b/i);
       const ocrShot=m?`${m[1]}-${m[2]}`.toUpperCase():'';
       const desc=lines.filter(l=>l!==idLine).join(' ').trim();
       return ocrShot?`__SHOT__\t${ocrShot}\t${desc}\t\t\t\t`:lines.join('\n');
