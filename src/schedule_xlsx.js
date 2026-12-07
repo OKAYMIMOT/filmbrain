@@ -19,7 +19,7 @@ function stylesXml(){
     '<font><i/><sz val="8"/><name val="Rockwell"/><color rgb="FF000000"/></font>',
     '<font><sz val="8"/><name val="Rockwell"/><color rgb="FFFF0000"/></font>'
   ].join('');
-  const fills=['<fill><patternFill patternType="none"/></fill>','<fill><patternFill patternType="gray125"/></fill>','<fill><patternFill patternType="solid"><fgColor rgb="FFCCCCCC"/><bgColor indexed="64"/></patternFill></fill>','<fill><patternFill patternType="solid"><fgColor rgb="FF93C47D"/><bgColor indexed="64"/></patternFill></fill>','<fill><patternFill patternType="solid"><fgColor rgb="FFB6D7A8"/><bgColor indexed="64"/></patternFill></fill>'].join('');
+  const fills=['<fill><patternFill patternType="none"/></fill>','<fill><patternFill patternType="gray125"/></fill>','<fill><patternFill patternType="solid"><fgColor rgb="FFCCCCCC"/><bgColor indexed="64"/></patternFill></fill>','<fill><patternFill patternType="solid"><fgColor rgb="FF93C47D"/><bgColor indexed="64"/></patternFill></fill>','<fill><patternFill patternType="solid"><fgColor rgb="FFB6D7A8"/><bgColor indexed="64"/></patternFill></fill>','<fill><patternFill patternType="solid"><fgColor rgb="FFF4B183"/><bgColor indexed="64"/></patternFill></fill>'].join('');
   const edge='<color rgb="FF000000"/>',thin=`<left style="thin">${edge}</left><right style="thin">${edge}</right><top style="thin">${edge}</top><bottom style="thin">${edge}</bottom>`,strong=`<left style="medium">${edge}</left><right style="medium">${edge}</right><top style="medium">${edge}</top><bottom style="medium">${edge}</bottom>`;
   const borders=['<border><left/><right/><top/><bottom/><diagonal/></border>',`<border>${thin}<diagonal/></border>`,`<border>${strong}<diagonal/></border>`].join('');
   const xf=(font=0,fill=0,border=1,align='vertical="center" wrapText="1"')=>`<xf numFmtId="0" fontId="${font}" fillId="${fill}" borderId="${border}" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment ${align}/></xf>`;
@@ -41,9 +41,12 @@ function stylesXml(){
     xf(1,4,1,'horizontal="center" vertical="center" wrapText="1"'),
     xf(1,3,1,'horizontal="center" vertical="center" wrapText="1"'),
     xf(0,2,2,'horizontal="center" vertical="center" wrapText="1"'),
-    xf(5,2,2,'horizontal="center" vertical="center" wrapText="1"')
+    xf(5,2,2,'horizontal="center" vertical="center" wrapText="1"'),
+    xf(1,5,2,'horizontal="right" vertical="center" wrapText="1"'),
+    xf(1,5,2,'horizontal="left" vertical="center" wrapText="1"'),
+    xf(1,5,2,'horizontal="center" vertical="center" wrapText="1"')
   ].join('');
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="6">${fonts}</fonts><fills count="5">${fills}</fills><borders count="3">${borders}</borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="18">${xfs}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="6">${fonts}</fonts><fills count="6">${fills}</fills><borders count="3">${borders}</borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="21">${xfs}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
 }
 function column(n){let s='';for(n++;n;n=Math.floor((n-1)/26))s=String.fromCharCode((n-1)%26+65)+s;return s}
 function imageData(value){
@@ -75,24 +78,25 @@ function makeDay(day,info,total){
     if(e.kind==='SHOOT'){
       const band=rows.length+1;add(['','','','',range(e.start,e.end),'SHOOT'],[5,5,5,5,17,6],[`A${band}:D${band}`]);styleRows[band-1].height=18;
       for(const s of e.scenes||[]){
-        const fr=s.frames||[],frameText=fr.map(f=>f.id||'').filter(Boolean).join('\n')||String(s.number||'');
-        const frameNotes=fr.map(f=>f.frame||f.description).filter(Boolean).join('\n');
-        const desc=[s.heading||`Scene ${s.number||''}`,...fr.filter(f=>f.description&&f.description!==s.heading).map(f=>f.description)].join('\n');
+        const frameKey=id=>{const m=String(id||'').match(/^(\d+)-(\d+)/);return m?[Number(m[1]),Number(m[2])]:[Infinity,Infinity]};
+        const fr=[...(s.frames||[])].sort((a,b)=>{const ka=frameKey(a.id),kb=frameKey(b.id);return ka[0]-kb[0]||ka[1]-kb[1]}),frameText=fr.map(f=>f.id||'').filter(Boolean).join('\n')||String(s.number||'');
+        const desc=[s.heading||`Scene ${s.number||''}`,...fr.map(f=>f.description||f.frame).filter(v=>v&&v!==s.heading)].join('\n');
         const req=[...(s.requirements||[]),...fr.flatMap(f=>f.requirements||[])];
         const wardrobe=req.filter(x=>/wardrobe|costume|outfit|look/i.test(x));
         const changes=wardrobe.filter(x=>/wardrobe change/i.test(x)),looks=wardrobe.filter(x=>!changes.includes(x));
         const other=req.filter(x=>!wardrobe.includes(x));
-        const n=add([frameText,frameNotes,desc,(s.characters||[]).join('\n'),'',other.join('\n')],[8,8,9,10,11,12]);
+        const n=add([frameText,'',desc,(s.characters||[]).join('\n'),'',other.join('\n')],[8,8,9,10,11,12]);
         if(looks.length){const look=add(['','',looks.join('\n'),'','',''],[0,0,15,0,0,0]);styleRows[look-1].height=18;}
         if(changes.length){const change=add(['','','','','',changes.join('\n')],[0,0,0,0,0,14]);styleRows[change-1].height=18;}
-        const imageFrames=fr.filter(frame=>frame.imageDataUrl),imageRows=Math.ceil(imageFrames.length/2);
-        const rowHeight=Math.min(140,Math.max(72,16*Math.max(frameText.split('\n').length,frameNotes.split('\n').length,desc.split('\n').length,(s.characters||[]).length,other.length,1),imageRows?imageRows*45+10:0));
+        const imageFrames=fr.filter(frame=>frame.imageDataUrl);
+        const imgW=185,imgH=82,gap=6;
+        const imgBlockPx=imageFrames.length?imageFrames.length*imgH+(imageFrames.length+1)*gap:0;
+        const textLines=Math.max(frameText.split('\n').length,desc.split('\n').length,(s.characters||[]).length,other.length,1);
+        const rowHeight=Math.max(72,16*textLines,Math.ceil(imgBlockPx*0.75));
         styleRows[n-1].height=rowHeight;
-        const cols=Math.min(2,imageFrames.length),rowsOfImages=Math.ceil(imageFrames.length/cols),cellHeight=rowHeight*4/3;
-        const imageWidth=Math.floor((250-(cols+1)*6)/cols),imageHeight=Math.floor((cellHeight-(rowsOfImages+1)*6)/rowsOfImages);
         imageFrames.forEach((frame,index)=>{
           const image=imageData(frame.imageDataUrl);
-          images.push({row:n-1,column:1,x:6+(index%cols)*(imageWidth+6),y:6+Math.floor(index/cols)*(imageHeight+6),width:imageWidth,height:imageHeight,name:frame.id,...image});
+          images.push({row:n-1,column:1,x:12,y:gap+index*(imgH+gap),width:imgW,height:imgH,name:frame.id,...image});
         });
       }
       activeSet=null;continue;
@@ -100,7 +104,8 @@ function makeDay(day,info,total){
     if(e.kind==='Company Move'){
       const n=rows.length+1;add([`COMPANY MOVE · ${e.location||''}`,'','','',range(e.start,e.end),'Move to next setup'],[4,4,4,4,16,4],['A'+n+':D'+n]);continue;
     }
-    if(['Lunch','Camera Wrap','Crew Out'].includes(e.kind))add(['','','','',e.start===e.end?hm(e.start):range(e.start,e.end),e.kind],[0,0,0,0,7,12]);
+    if(e.kind==='Lunch')add(['','','','',e.start===e.end?hm(e.start):range(e.start,e.end),e.kind],[20,20,20,20,18,19]);
+    else if(['Camera Wrap','Crew Out'].includes(e.kind))add(['','','','',e.start===e.end?hm(e.start):range(e.start,e.end),e.kind],[0,0,0,0,7,12]);
   }
   const footer=rows.length+1;add([`${info.adName?`${info.adName} 1st AD${info.adPhone?`  ${info.adPhone}`:''}`:'FILMBRAIN · SCHEDULE DRAFT'} · ${timingStatus(day)}`,'','','',`Page ${day.number}`,info.generatedAt||new Date().toLocaleString('en-US')],[2,2,1,1,2,2],[`A${footer}:D${footer}`]);
   const sheet=XLSX.utils.aoa_to_sheet(rows);
@@ -127,7 +132,7 @@ async function buildScheduleWorkbook(days,info={}){
   for(let i=0;i<wb.SheetNames.length;i++){
     const name=wb.SheetNames[i],xmlPath=`xl/worksheets/sheet${i+1}.xml`,xml=await zip.file(xmlPath).async('string'),lookup=styles[name],images=imagesBySheet[name];
     let styled=xml.replace(/<c\b[^>]*\br="([A-Z]+\d+)"[^>]*>/g,tag=>{const ref=tag.match(/\br="([A-Z]+\d+)"/)[1],id=lookup[ref];if(id==null)return tag;return /\bs="\d+"/.test(tag)?tag.replace(/\bs="\d+"/,`s="${id}"`):tag.replace(/\br="/,`s="${id}" r="`)});
-    styled=styled.replace(/<worksheet\b([^>]*)>/,`<worksheet$1><sheetPr pageSetUpPr fitToPage="1"/></sheetPr>`);
+    styled=styled.replace(/<worksheet\b([^>]*)>/,`<worksheet$1><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>`);
     const pageSetup='<pageSetup paperSize="1" orientation="landscape" fitToWidth="1" fitToHeight="0"/>';
     styled=styled.includes('<pageMargins')?styled.replace(/(<pageMargins\b[^>]*\/>)/,`$1${pageSetup}`):styled.replace('</worksheet>',`${pageSetup}</worksheet>`);
     if(images.length){

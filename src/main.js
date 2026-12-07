@@ -331,10 +331,11 @@ ipcMain.handle('exportScheduleHtml', wrap(async info => {
   fs.writeFileSync(htmlPath,html,'utf8');
   const buffer=await buildScheduleWorkbook(days,info||{});
   fs.writeFileSync(xlsxPath,buffer);
-  const win=new BrowserWindow({show:false});
+  const win=new BrowserWindow({show:false,width:1100,height:850});
   try{
     await win.loadFile(htmlPath);
-    const pdf=await win.webContents.printToPDF({pageSize:'Letter',landscape:true,printBackground:true,preferCSSPageSize:true,margins:{top:0.28,bottom:0.28,left:0.28,right:0.28}});
+    await win.webContents.executeJavaScript('Promise.all([document.fonts.ready,...Array.from(document.images).map(i=>i.complete?Promise.resolve():new Promise(r=>{i.onload=r;i.onerror=r;}))])');
+    const pdf=await win.webContents.printToPDF({pageSize:'Letter',landscape:true,printBackground:true,preferCSSPageSize:true});
     fs.writeFileSync(pdfPath,pdf);
   }finally{win.destroy();}
   return {filePath:htmlPath,pdfPath,xlsxPath};
@@ -343,10 +344,11 @@ ipcMain.handle('exportSchedulePdf', wrap(async info => {
   const days=loadDays();
   if(!days.length)throw new Error('Build a schedule before exporting the PDF schedule.');
   const {renderScheduleHtml}=require('../figma-plugin/schedule_html');
-  const html=renderScheduleHtml(days,info||{}),window=new BrowserWindow({show:false});
+  const html=renderScheduleHtml(days,info||{}),window=new BrowserWindow({show:false,width:1100,height:850});
   try{
     await window.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent(html));
-    const pdf=await window.webContents.printToPDF({pageSize:'Letter',landscape:true,printBackground:true,preferCSSPageSize:true,margins:{top:0.28,bottom:0.28,left:0.28,right:0.28}});
+    await window.webContents.executeJavaScript('Promise.all([document.fonts.ready,...Array.from(document.images).map(i=>i.complete?Promise.resolve():new Promise(r=>{i.onload=r;i.onerror=r;}))])');
+    const pdf=await window.webContents.printToPDF({pageSize:'Letter',landscape:true,printBackground:true,preferCSSPageSize:true});
     const out=path.join(app.getPath('documents'),'FilmBrain_Shooting_Schedule.pdf');fs.writeFileSync(out,pdf);return out;
   }finally{window.destroy();}
 }));

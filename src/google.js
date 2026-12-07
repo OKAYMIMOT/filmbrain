@@ -12,8 +12,26 @@ const setCell=(v,f,r)=>({userEnteredValue:v,...(f?{userEnteredFormat:f}:{}),...(
 const hm=t=>{const m=String(t||'').match(/^(\d{1,2}):(\d{2})$/);if(!m||+m[1]>23||+m[2]>59)return'TBD';const h=+m[1];return`${h%12||12}:${m[2]}${h>=12?'P':'A'}`};
 const timeRange=e=>{const start=hm(e.start),end=hm(e.end);return start==='TBD'&&end==='TBD'?'TBD':`${start}–${end}`};
 const timingStatus=day=>day.timingSource==='imported'?`SOURCE TIMES IMPORTED${day.warnings?.length?` · ${day.warnings.length} SOURCE WARNING(S)`:''}`:'';
+async function uploadDriveImage(auth,clientId,dataUrl,name,clientSecret=''){
+  const m=String(dataUrl||'').match(/^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=]+)$/i);
+  if(!m)return '';
+  const mime=m[1].toLowerCase()==='image/jpg'?'image/jpeg':m[1].toLowerCase(),ext=mime.split('/')[1]==='jpeg'?'jpg':mime.split('/')[1];
+  const boundary='filmbrain_'+crypto.randomBytes(8).toString('hex');
+  const meta=JSON.stringify({name:`${name||'storyboard'}.${ext}`,mimeType:mime});
+  const head=Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${boundary}\r\nContent-Type: ${mime}\r\nContent-Transfer-Encoding: base64\r\n\r\n`,'utf8');
+  const tail=Buffer.from(`\r\n--${boundary}--`,'utf8');
+  const body=Buffer.concat([head,Buffer.from(m[2],'utf8'),tail]);
+  const a=await accessToken(auth,clientId,clientSecret);
+  const up=await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id',{method:'POST',headers:{authorization:`Bearer ${a}`,'content-type':`multipart/related; boundary=${boundary}`},body});
+  if(!up.ok){const err=await up.text().catch(()=>up.status);throw new Error(`Google Drive image upload failed (${up.status}): ${err}`);}
+  const {id}=await up.json();
+  if(!id)throw new Error('Google Drive image upload did not return a file ID.');
+  const perm=await fetch(`https://www.googleapis.com/drive/v3/files/${id}/permissions`,{method:'POST',headers:{authorization:`Bearer ${a}`,'content-type':'application/json'},body:JSON.stringify({role:'reader',type:'anyone'})});
+  if(!perm.ok){const err=await perm.text().catch(()=>perm.status);throw new Error(`Google Drive image permission failed (${perm.status}): ${err}`);}
+  return `https://lh3.googleusercontent.com/d/${id}`;
+}
 function makeRows(day,info,total){
-  const rows=[],styles=[],heights=[],merges=[],rich=[];const add=(v,k,h)=>{rows.push(v);styles.push(k);heights.push(h);return rows.length-1};
+  const rows=[],styles=[],heights=[],merges=[],rich=[],images=[];const add=(v,k,h)=>{rows.push(v);styles.push(k);heights.push(h);return rows.length-1};
   const weekday=day.date?new Date(`${day.date}T12:00:00`).toLocaleDateString('en-US',{weekday:'long'}):'',date=day.date?new Date(`${day.date}T12:00:00`).toLocaleDateString('en-US'):'';
   const locations=day.locations||[];const metaRow=add(['DAY:',weekday,info.title||'FILMBRAIN SHOOT SCHEDULE','','',locations[0]||''],'meta',20);merges.push([metaRow,2,5]);
   add(['DATE:',date,'','','',locations[1]||info.address||''],'meta',20);add(['DAY:',`${day.number} of ${total}`,'','','',locations[2]||info.hospital||''],'meta',20);add(['FRAMES','','SCENE DESCRIPTION','CAST','TIMES','SCENE REQUIREMENTS'],'header',26);
@@ -25,8 +43,9 @@ function makeRows(day,info,total){
       const ri=add([loc,'','','',timeRange(e),'SET'],'action',20);merges.push([ri,0,4]);
       const shoot=events[i+1]?.kind==='SHOOT'?events[++i]:null;
       if(shoot){const si=add(['','','','',timeRange(shoot),'SHOOT'],'shoot',20);merges.push([si,0,4]);for(const c of [4,5])rich.push({row:si,col:c,runs:[{startIndex:0,format:{foregroundColor:RED,bold:true,fontFamily:'Rockwell',fontSize:8}}]})}
-      for(const s of shoot?.scenes||[]){const fr=s.frames||[],ids=fr.map(f=>f.id).filter(Boolean),frameText=ids.join('\n')||String(s.number||''),frameNotes=fr.map(f=>f.frame||f.description).filter(Boolean).join('\n'),desc=[s.heading||`Scene ${s.number||''}`,...fr.filter(f=>f.description&&f.description!==s.heading).map(f=>f.description)].join('\n'),req=[...(s.requirements||[]),...fr.flatMap(f=>f.requirements||[])],ward=req.filter(x=>/wardrobe|costume|outfit|look/i.test(x)),change=ward.filter(x=>/wardrobe change/i.test(x)),looks=ward.filter(x=>!change.includes(x)),other=req.filter(x=>!ward.includes(x)).join('\n'),h=Math.min(240,Math.max(72,88+Math.ceil(Math.max(ids.length,1)/2)*42));
-        add([frameText,frameNotes,desc,(s.characters||[]).join('\n'),'',other],'scene',h);if(looks.length)add(['','',looks.join('\n'),'','',''],'wardrobe',18);if(change.length)add(['','','','','',change.join('\n')],'wardrobeChange',18);
+      const frameKey=id=>{const m=String(id||'').match(/^(\d+)-(\d+)/);return m?[Number(m[1]),Number(m[2])]:[Infinity,Infinity]};
+      for(const s of shoot?.scenes||[]){const fr=[...(s.frames||[])].sort((a,b)=>{const ka=frameKey(a.id),kb=frameKey(b.id);return ka[0]-kb[0]||ka[1]-kb[1]}),ids=fr.map(f=>f.id).filter(Boolean),frameText=ids.join('\n')||String(s.number||''),desc=[s.heading||`Scene ${s.number||''}`,...fr.map(f=>f.description||f.frame).filter(v=>v&&v!==s.heading)].join('\n'),req=[...(s.requirements||[]),...fr.flatMap(f=>f.requirements||[])],ward=req.filter(x=>/wardrobe|costume|outfit|look/i.test(x)),change=ward.filter(x=>/wardrobe change/i.test(x)),looks=ward.filter(x=>!change.includes(x)),other=req.filter(x=>!ward.includes(x)).join('\n'),imgFrame=fr.find(f=>f.imageDataUrl||f.image?.dataUrl||f.image||f.imageData?.dataUrl||f.imageData||f.thumbnail),imgUrl=imgFrame?(imgFrame.imageDataUrl||imgFrame.image?.dataUrl||imgFrame.image||imgFrame.imageData?.dataUrl||imgFrame.imageData||imgFrame.thumbnail):'',h=Math.min(240,Math.max(72,88+Math.ceil(Math.max(ids.length,1)/2)*42));
+        const rowIdx=add([frameText,'',desc,(s.characters||[]).join('\n'),'',other],'scene',h);if(imgUrl)images.push({row:rowIdx,col:1,dataUrl:imgUrl,name:imgFrame.id||`scene_${s.number||'frame'}`});if(looks.length)add(['','',looks.join('\n'),'','',''],'wardrobe',18);if(change.length)add(['','','','','',change.join('\n')],'wardrobeChange',18);
       }continue;
     }
     if(e.kind==='SHOOT')continue;
@@ -34,7 +53,7 @@ function makeRows(day,info,total){
     if(['Lunch','Camera Wrap','Crew Out'].includes(e.kind))add(['','','','',e.start===e.end?hm(e.start):timeRange(e),e.kind],'call',20);
   }
   add([`${info.adName?`${info.adName} 1st AD${info.adPhone?`  ${info.adPhone}`:''}`:'FILMBRAIN · SCHEDULE DRAFT'} · ${timingStatus(day)}`,'','','',`Page ${day.number}`,info.generatedAt||new Date().toLocaleString('en-US')],'footer',26);
-  return{rows,styles,heights,merges,rich};
+  return{rows,styles,heights,merges,rich,images};
 }
 const border={top:{style:'SOLID',color:BLACK},bottom:{style:'SOLID',color:BLACK},left:{style:'SOLID',color:BLACK},right:{style:'SOLID',color:BLACK}};
 const bandBorder={top:{style:'SOLID_MEDIUM',color:BLACK},bottom:{style:'SOLID_MEDIUM',color:BLACK},left:{style:'SOLID',color:BLACK},right:{style:'SOLID',color:BLACK}};
@@ -51,7 +70,7 @@ function formatFor(kind,col){
   if(kind==='call')return fmt({textFormat:col===4?{fontFamily:'Rockwell',fontSize:8,bold:false,foregroundColor:BLACK}:undefined,verticalAlignment:'MIDDLE'});
   if(kind==='footer')return fmt({textFormat:{fontFamily:'Rockwell',fontSize:9,foregroundColor:BLACK},verticalAlignment:'MIDDLE',borders:{}});
   if(kind==='scene'&&col===0)return fmt({horizontalAlignment:'CENTER',verticalAlignment:'TOP'});
-  if(kind==='scene'&&col===1)return fmt({textFormat:{fontFamily:'Rockwell',fontSize:8,bold:false,foregroundColor:BLACK},verticalAlignment:'TOP'});
+  if(kind==='scene'&&col===1)return fmt({textFormat:{fontFamily:'Rockwell',fontSize:8,bold:false,foregroundColor:BLACK},horizontalAlignment:'CENTER',verticalAlignment:'MIDDLE'});
   if(kind==='scene'&&col===3)return fmt({textFormat:{fontFamily:'Rockwell',fontSize:8,bold:false,foregroundColor:BLACK},horizontalAlignment:'CENTER'});
   return fmt();
 }
@@ -59,9 +78,12 @@ async function writeSchedule(auth,clientId,sheetId,days,info={},clientSecret='')
   if(!days?.length)throw new Error('Build a schedule before saving it to Google Sheets.');
   if(!sheetId){const c=await sheetsRequest(auth,clientId,'https://sheets.googleapis.com/v4/spreadsheets',{method:'POST',body:JSON.stringify({properties:{title:info.title?`${info.title} · FilmBrain Schedule`:'FilmBrain Shoot Schedule'},sheets:days.map((d,i)=>({properties:{sheetId:1001+i,title:`Day ${d.number}`}}))})},clientSecret);sheetId=c.data.spreadsheetId;auth=c.auth;}
   let meta=await sheetsRequest(auth,clientId,`https://sheets.googleapis.com/v4/spreadsheets/${sheetId}?fields=sheets.properties(sheetId,title)`,{},clientSecret);auth=meta.auth;let sheets=meta.data.sheets||[];const requests=[];
-  for(let i=0;i<days.length;i++){const title=`Day ${days[i].number}`;let sh=sheets.find(s=>s.properties.title===title);if(!sh&&i===0&&sheets.length){sh=sheets[0];requests.push({updateSheetProperties:{properties:{sheetId:sh.properties.sheetId,title},fields:'title'}});sh.properties.title=title;}if(!sh){const id=2001+i;requests.push({addSheet:{properties:{sheetId:id,title}}});sh={properties:{sheetId:id,title}};sheets.push(sh);}const gid=sh.properties.sheetId,{rows,styles,heights,merges,rich}=makeRows(days[i],info,days.length),runs=new Map(rich.map(x=>[`${x.row}:${x.col}`,x.runs]));
+  const imageCache=new Map();
+  for(let i=0;i<days.length;i++){const title=`Day ${days[i].number}`;let sh=sheets.find(s=>s.properties.title===title);if(!sh&&i===0&&sheets.length){sh=sheets[0];requests.push({updateSheetProperties:{properties:{sheetId:sh.properties.sheetId,title},fields:'title'}});sh.properties.title=title;}if(!sh){const id=2001+i;requests.push({addSheet:{properties:{sheetId:id,title}}});sh={properties:{sheetId:id,title}};sheets.push(sh);}const gid=sh.properties.sheetId,{rows,styles,heights,merges,rich,images}=makeRows(days[i],info,days.length),runs=new Map(rich.map(x=>[`${x.row}:${x.col}`,x.runs]));
+    const imageFormulas=new Map();
+    for(const img of images){let url=imageCache.get(img.dataUrl);if(url===undefined){url=await uploadDriveImage(auth,clientId,img.dataUrl,img.name,clientSecret);imageCache.set(img.dataUrl,url);}if(url)imageFormulas.set(`${img.row}:${img.col}`,`=IMAGE("${url}")`);}
     requests.push({unmergeCells:{range:{sheetId:gid,startRowIndex:0,endRowIndex:1200,startColumnIndex:0,endColumnIndex:6}}});requests.push({repeatCell:{range:{sheetId:gid,startRowIndex:0,endRowIndex:1200,startColumnIndex:0,endColumnIndex:6},cell:{userEnteredValue:null,userEnteredFormat:{},textFormatRuns:[]},fields:'userEnteredValue,userEnteredFormat,textFormatRuns'}});
-    requests.push({updateCells:{range:{sheetId:gid,startRowIndex:0,startColumnIndex:0},rows:rows.map((r,n)=>({values:r.map((v,c)=>{const wardrobeChange=styles[n]==='scene'&&c===5&&/wardrobe change/i.test(String(v||''));return setCell(v?{stringValue:String(v)}:undefined,formatFor(wardrobeChange?'wardrobeChange':styles[n],c),runs.get(`${n}:${c}`));})})),fields:'userEnteredValue,userEnteredFormat,textFormatRuns'}});
+    requests.push({updateCells:{range:{sheetId:gid,startRowIndex:0,startColumnIndex:0},rows:rows.map((r,n)=>({values:r.map((v,c)=>{const wardrobeChange=styles[n]==='scene'&&c===5&&/wardrobe change/i.test(String(v||'')),formula=imageFormulas.get(`${n}:${c}`);return setCell(formula?{formulaValue:formula}:v?{stringValue:String(v)}:undefined,formatFor(wardrobeChange?'wardrobeChange':styles[n],c),runs.get(`${n}:${c}`));})})),fields:'userEnteredValue,userEnteredFormat,textFormatRuns'}});
     for(const [row,start,end]of merges)requests.push({mergeCells:{range:{sheetId:gid,startRowIndex:row,endRowIndex:row+1,startColumnIndex:start,endColumnIndex:end},mergeType:'MERGE_ALL'}});
     requests.push({updateSheetProperties:{properties:{sheetId:gid,gridProperties:{frozenRowCount:4,hideGridlines:true}},fields:'gridProperties.frozenRowCount,gridProperties.hideGridlines'}});
     for(const [col,pixelSize]of[91,329,456,193,129,574].entries())requests.push({updateDimensionProperties:{range:{sheetId:gid,dimension:'COLUMNS',startIndex:col,endIndex:col+1},properties:{pixelSize},fields:'pixelSize'}});

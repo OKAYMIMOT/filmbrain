@@ -41,8 +41,10 @@
     return image ? `<img src="${image}" alt="Storyboard frame ${esc(frame.id)}">` : '';
   }
 
+  const frameKey=(id)=>{const m=String(id||'').match(/^(\d+)-(\d+)/);return m?[Number(m[1]),Number(m[2])]:[Infinity,Infinity];};
+  const sortFrames=(frames)=>[...(frames||[])].sort((a,b)=>{const ka=frameKey(a.id),kb=frameKey(b.id);return ka[0]-kb[0]||ka[1]-kb[1];});
   function sceneRows(scene, artwork) {
-    const frames = scene.frames || [];
+    const frames = sortFrames(scene.frames);
     const requirements = [...(scene.requirements || []), ...frames.flatMap((frame) => frame.requirements || [])];
     const wardrobe = requirements.filter((item) => /wardrobe|costume|outfit|look/i.test(item));
     const changes = wardrobe.filter((item) => /wardrobe change/i.test(item));
@@ -125,8 +127,8 @@
     return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
       <style>
         @page{size:letter landscape;margin:.28in}
-        *{box-sizing:border-box}
-        body{margin:0;color:#111;font:7.5pt/1.12 Rockwell,Arial,sans-serif}
+        *{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+        body{margin:0;color:#111;font:7.5pt/1.12 Rockwell,Arial,sans-serif;background:#fff}
         .day-page{break-after:page;page-break-after:always}
         .day-page:last-child{break-after:auto;page-break-after:auto}
         .masthead{display:grid;grid-template-columns:23% 45% 32%;align-items:center;min-height:.58in}
@@ -156,6 +158,7 @@
         footer{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;margin:6px 4px 0;border-top:1px solid #111;padding-top:3px;font-size:8pt}
         footer span:nth-child(2){text-align:center}footer span:last-child{text-align:right}
         @media screen{body{background:#eee}.day-page{background:#fff;margin:16px auto;padding:.28in;width:10.44in;min-height:7.94in;box-shadow:0 2px 12px #0002}}
+        @media print{body{background:#fff}.day-page{width:100%;margin:0 0 16px;padding:0;break-after:auto;page-break-after:auto}.frame-slot{min-height:.70in;max-height:1.05in;margin-bottom:3px}.frame-slot img{max-height:1.05in}}
       </style></head><body>${pages}</body></html>`;
   }
 

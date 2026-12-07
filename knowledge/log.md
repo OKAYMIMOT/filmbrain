@@ -9,6 +9,15 @@ generated:
 
 # FilmBrain Development Log
 
+## 2026-12-06 - Export Parity (XLSX, PDF, Google Sheets) & Storyboard OCR
+* **Accomplished**:
+  * Fixed blank XLSX export in `src/schedule_xlsx.js` (malformed `<sheetPr pageSetUpPr fitToPage="1"/></sheetPr>` → `<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>`), added `#F4B183` Lunch row styling, stacked storyboard images cleanly inside Column B (`width: 185`, `height: 82`, `x: 12`), and removed the `140pt` row height cap.
+  * Updated PDF export in `figma-plugin/schedule_html.js` and `src/main.js` with `print-color-adjust: exact`, `1100x850` landscape `BrowserWindow`, font/image load await, and continuous `@media print` day flow.
+  * Added Google Drive image upload (`uploadDriveImage` → `https://lh3.googleusercontent.com/d/${id}` + `=IMAGE(...)`) and centered Column B alignment in `src/google.js` (requires Google Drive API enabled on project `820418244904`).
+  * Standardized `(scene, shot)` frame sorting across `schedule_html.js`, `schedule_xlsx.js`, and `google.js`, and wired `tesseract.js` OCR into `src/ingest.js` for PNG/JPEG storyboard screenshots.
+* **Current State**:
+  * All 11 `npm test` suites pass.
+
 ## 2026-12-06 - Local AI Direction, Undo Stack, Export Sync & Google Sheets OAuth
 * **Accomplished**:
   * Fixed deterministic `swap_scenes` regex in `src/local_llm.js` (`switch scene 10 with scene 9`) and normalized string vs. object scene IDs.
