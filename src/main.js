@@ -415,7 +415,10 @@ const loadScenes = () => db.prepare("SELECT s.*,d.kind source_kind,d.name source
               for (const w of scWords) if (cand.words.has(w)) score++;
               if (score > bestScore) { bestScore = score; best = cand; }
             }
-            if (best && bestScore >= 2) { best.used = true; fr.imageDataUrl = best.dataUrl; }
+            if (best && bestScore >= 1) { best.used = true; fr.imageDataUrl = best.dataUrl; continue; }
+            const sceneNum = key.split('-')[0];
+            const byScene = sceneNum ? pool.find(c => !c.used && c.words.has(sceneNum)) : null;
+            if (byScene) { byScene.used = true; fr.imageDataUrl = byScene.dataUrl; }
           }
         }
       }

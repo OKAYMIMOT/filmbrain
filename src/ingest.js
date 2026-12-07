@@ -73,8 +73,7 @@ async function extractPdf(file, pdfParse = require('pdf-parse')) {
         if (ev.kind !== 'SHOOT') continue;
         for (const sc of ev.scenes || []) {
           for (const fr of sc.frames || []) {
-            const key = String(fr.id || '').trim().replace(/[.\s]+/g, '-').toUpperCase();
-            if (!fr.imageDataUrl && key && byId.has(key)) fr.imageDataUrl = byId.get(key);
+            if (!fr.imageDataUrl && imgIdx < allImgs.length) fr.imageDataUrl = allImgs[imgIdx++].dataUrl;
           }
         }
       }
