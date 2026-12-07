@@ -311,11 +311,42 @@ async function interpretScheduleInstruction(userDataPath, instruction, days, inf
   }
 }
 
+async function matchPanelsWithLlm(userDataPath, panels, scenes) {
+  if (!findInstalledModel(userDataPath) || !panels?.length || !scenes?.length) return null;
+  const { context, session } = await getSession(userDataPath);
+  try {
+    const panelList = panels.map((p, i) => ({
+      index: i,
+      shotId: p.shotId || '',
+      caption: p.caption || ''
+    }));
+    const sceneList = scenes.map(s => ({
+      number: s.number,
+      location: s.location || '',
+      description: String(s.description || s.heading || '').slice(0, 140)
+    }));
+    const prompt = [
+      'Match each storyboard panel to the best matching scene number.',
+      'Return ONLY valid JSON: {"matches":[{"panelIndex":0,"scene":"9-1"}]}',
+      `Panels: ${JSON.stringify(panelList)}`,
+      `Scenes: ${JSON.stringify(sceneList)}`
+    ].join('\n');
+    const response = await session.prompt(prompt, { temperature: 0.1, maxTokens: 500 });
+    const parsed = extractJsonObject(response);
+    return Array.isArray(parsed.matches) ? parsed.matches : null;
+  } catch {
+    return null;
+  } finally {
+    await context.dispose().catch(() => {});
+  }
+}
+
 module.exports = {
   DEFAULT_MODEL_NAME,
   getModelStatus,
   downloadDefaultModel,
   applyScheduleEdits,
   interpretScheduleInstruction,
+  matchPanelsWithLlm,
   extractJsonObject
 };

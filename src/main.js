@@ -69,13 +69,81 @@ ipcMain.handle('docs', wrap(() => db.prepare('SELECT id,name,kind,stage,confiden
 ipcMain.handle('clearDocs', wrap(() => { db.exec("DELETE FROM elements; DELETE FROM scenes; DELETE FROM documents; DELETE FROM shoot_days; DELETE FROM settings WHERE key='loose_board_panels';"); return true; }));
 ipcMain.handle('reclassify', wrap((id, kind) => db.prepare("UPDATE documents SET kind=?, confidence=1, reasoning='Set by you.' WHERE id=?").run(kind, id) && true));
 ipcMain.handle('reject', wrap(id => db.prepare("UPDATE documents SET status='rejected' WHERE id=?").run(id) && true));
+function findGutterSegments(length, isGutterFn, minSegmentSize) {
+  const segments = [];
+  let inSeg = false;
+  let start = 0;
+  for (let i = 0; i < length; i++) {
+    const gutter = isGutterFn(i);
+    if (!gutter && !inSeg) {
+      inSeg = true;
+      start = i;
+    } else if (gutter && inSeg) {
+      inSeg = false;
+      if (i - start >= minSegmentSize) segments.push([start, i]);
+    }
+  }
+  if (inSeg && length - start >= minSegmentSize) segments.push([start, length]);
+  return segments;
+}
+
+function detectStoryboardPanels(img) {
+  const { width, height } = img.getSize();
+  if (!width || !height) return [];
+  const buf = img.toBitmap();
+  if (!buf || buf.length < width * height * 4) return [];
+
+  const isBg = (x, y) => {
+    const idx = (y * width + x) * 4;
+    const b = buf[idx], g = buf[idx + 1], r = buf[idx + 2], a = buf[idx + 3];
+    return a < 24 || (r > 235 && g > 235 && b > 235);
+  };
+
+  const rowIsGutter = y => {
+    let bg = 0;
+    const step = Math.max(1, Math.floor(width / 200));
+    let total = 0;
+    for (let x = 0; x < width; x += step) {
+      total++;
+      if (isBg(x, y)) bg++;
+    }
+    return total > 0 && bg / total >= 0.96;
+  };
+
+  const rowBands = findGutterSegments(height, rowIsGutter, Math.max(40, Math.floor(height * 0.12)));
+  const boxes = [];
+  for (const [y0, y1] of rowBands) {
+    const colIsGutter = x => {
+      let bg = 0;
+      const step = Math.max(1, Math.floor((y1 - y0) / 120));
+      let total = 0;
+      for (let y = y0; y < y1; y += step) {
+        total++;
+        if (isBg(x, y)) bg++;
+      }
+      return total > 0 && bg / total >= 0.96;
+    };
+    const colBands = findGutterSegments(width, colIsGutter, Math.max(40, Math.floor(width * 0.1)));
+    for (const [x0, x1] of colBands) {
+      boxes.push({ x: x0, y: y0, width: x1 - x0, height: y1 - y0 });
+    }
+  }
+  return boxes;
+}
+
 async function sliceStoryboardImage(filePath) {
   const img = nativeImage.createFromPath(filePath);
   if (img.isEmpty()) return [];
   const { width, height } = img.getSize();
   if (!width || !height) return [];
   const panels = [];
-  if (width <= height * 1.4) {
+  const detected = detectStoryboardPanels(img);
+  if (detected.length > 0) {
+    for (const box of detected) {
+      const crop = img.crop(box);
+      if (!crop.isEmpty()) panels.push({ crop, w: box.width, h: box.height });
+    }
+  } else if (width <= height * 1.4) {
     panels.push({ crop: img, w: width, h: height });
   } else {
     const cols = Math.min(4, Math.max(2, Math.round(width / (height * 0.8))));
