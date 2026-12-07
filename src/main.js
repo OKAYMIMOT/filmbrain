@@ -498,9 +498,12 @@ ipcMain.handle('llmEditSchedule', wrap(async ({ instruction, info } = {}) => {
   const els = elsByScene();
   const scMap = new Map(loadScenes().map(s => [String(s.number), s]));
   edited.days.forEach(d => {
-    const callTime = d.call || d.timing?.call || edited.info?.call || '07:00';
-    const sceneNums = (d.scenes || []).map(s => typeof s === 'object' && s ? String(s.number ?? s.scene ?? '') : String(s ?? '')).filter(Boolean);
-    d.timing = estimateDayTiming(sceneNums, els, scMap, callTime);
+    const sceneObjs = (d.scenes || []).map(s => {
+      if (typeof s === 'object' && s && (s.pages != null || s.location)) return s;
+      const num = typeof s === 'object' && s ? String(s.number ?? s.scene ?? '') : String(s ?? '');
+      return scMap.get(num) || null;
+    }).filter(Boolean);
+    d.timing = estimateDayTiming(sceneObjs, els);
   });
   db.exec('DELETE FROM shoot_days');
   const ins = db.prepare('INSERT INTO shoot_days(number,date,json) VALUES(?,?,?)');
