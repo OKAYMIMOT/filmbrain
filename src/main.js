@@ -224,14 +224,10 @@ ipcMain.handle('approve', wrap(async id => {
     if(['.html','.htm'].includes(ext)){
       const htmlImgs=[...String(d.text||'').matchAll(/^__HTML_IMAGE__\t([^\t]+)\t(.+)$/gm)].map(m=>({key:m[1].trim(),dataUrl:m[2].trim()}));
       const allFrames=items.flatMap(scene=>scene.frames||[]);
-      const unmatched=[];
       for(const img of htmlImgs){
         const hit=allFrames.find(f=>!f.imageDataUrl&&String(f.id||'').toUpperCase()===img.key.toUpperCase());
         if(hit)hit.imageDataUrl=img.dataUrl;
-        else unmatched.push(img.dataUrl);
       }
-      let idx=0;
-      for(const f of allFrames)if(!f.imageDataUrl&&idx<unmatched.length)f.imageDataUrl=unmatched[idx++];
     }
     if(d.kind!=='storyboard') db.prepare("UPDATE documents SET kind='storyboard',stage='pre-production' WHERE id=?").run(id);
     const ins=db.prepare('INSERT INTO scenes(doc_id,number,heading,int_ext,location,tod,body,characters,eighths,day_hint,frames,requirements) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(doc_id,number) DO UPDATE SET heading=excluded.heading,location=excluded.location,tod=excluded.tod,body=excluded.body,characters=excluded.characters,day_hint=excluded.day_hint,frames=excluded.frames,requirements=excluded.requirements,version=version+1');
@@ -419,9 +415,7 @@ const loadScenes = () => db.prepare("SELECT s.*,d.kind source_kind,d.name source
               for (const w of scWords) if (cand.words.has(w)) score++;
               if (score > bestScore) { bestScore = score; best = cand; }
             }
-            if (best && bestScore >= 2) { best.used = true; fr.imageDataUrl = best.dataUrl; continue; }
-            const next = pool.find(c => !c.used);
-            if (next) { next.used = true; fr.imageDataUrl = next.dataUrl; }
+            if (best && bestScore >= 2) { best.used = true; fr.imageDataUrl = best.dataUrl; }
           }
         }
       }
