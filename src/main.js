@@ -484,11 +484,25 @@ ipcMain.handle('llmDownload', wrap(async event => {
   });
   return { installed: true, modelPath };
 }));
+const llmUndoStack = [];
 ipcMain.handle('llmEditSchedule', wrap(async ({ instruction, info } = {}) => {
   db_ready();
   const days = loadDays();
   if (!days.length) throw new Error('Build a schedule first before giving AI directions.');
-  if (!String(instruction || '').trim()) throw new Error('Enter an instruction first.');
+  const trimmed = String(instruction || '').trim();
+  if (!trimmed) throw new Error('Enter an instruction first.');
+  if (/^(?:undo|change\s+it\s+back|revert(?:\s+it)?|go\s+back|jirraffe)$/i.test(trimmed)) {
+    if (!llmUndoStack.length) {
+      return { summary: 'Nothing to undo yet.', applied: [], days, info: info || {} };
+    }
+    const prev = llmUndoStack.pop();
+    db.exec('DELETE FROM shoot_days');
+    const ins = db.prepare('INSERT INTO shoot_days(number,date,json) VALUES(?,?,?)');
+    db.transaction(() => prev.days.forEach(d => ins.run(d.number, d.date || '', JSON.stringify(d))))();
+    db.prepare('INSERT INTO history(action,detail) VALUES(?,?)').run('llmUndo', 'Reverted last schedule change');
+    return { summary: 'Reverted the last schedule change.', applied: ['Reverted last change'], days: prev.days, info: prev.info };
+  }
+  const snapshot = { days: JSON.parse(JSON.stringify(days)), info: { ...(info || {}) } };
   const { summary, actions } = await localLlm.interpretScheduleInstruction(
     app.getPath('userData'),
     instruction,
@@ -510,6 +524,10 @@ ipcMain.handle('llmEditSchedule', wrap(async ({ instruction, info } = {}) => {
     if (sameSet && d.timing) return;
     if (sceneObjs.length) d.timing = estimateDayTiming(sceneObjs, els);
   });
+  if (edited.applied && edited.applied.length) {
+    llmUndoStack.push(snapshot);
+    if (llmUndoStack.length > 20) llmUndoStack.shift();
+  }
   db.exec('DELETE FROM shoot_days');
   const ins = db.prepare('INSERT INTO shoot_days(number,date,json) VALUES(?,?,?)');
   db.transaction(() => edited.days.forEach(d => ins.run(d.number, d.date || '', JSON.stringify(d))))();
