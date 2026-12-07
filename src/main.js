@@ -501,10 +501,13 @@ ipcMain.handle('llmEditSchedule', wrap(async ({ instruction, info } = {}) => {
   const scMap = new Map(loadScenes().map(s => [String(s.number), s]));
   edited.days.forEach(d => {
     const sceneNums = (d.scenes || []).map(s => typeof s === 'object' && s ? String(s.number ?? s.scene ?? '') : String(s ?? '')).filter(Boolean);
+    const sceneObjs = sceneNums.map(n => scMap.get(n)).filter(Boolean);
+    if (sceneObjs.length) {
+      d.locations = [...new Set(sceneObjs.map(s => String(s.location || '').trim()).filter(Boolean))];
+    }
     const prevSet = prevByDay.get(d.number);
     const sameSet = prevSet && prevSet.size === sceneNums.length && sceneNums.every(n => prevSet.has(n));
     if (sameSet && d.timing) return;
-    const sceneObjs = sceneNums.map(n => scMap.get(n)).filter(Boolean);
     if (sceneObjs.length) d.timing = estimateDayTiming(sceneObjs, els);
   });
   db.exec('DELETE FROM shoot_days');
