@@ -523,6 +523,47 @@ ipcMain.handle('llmEditSchedule', wrap(async ({ instruction, info } = {}) => {
     const sameSet = prevSet && prevSet.size === sceneNums.length && sceneNums.every(n => prevSet.has(n));
     if (sameSet && d.timing) return;
     if (sceneObjs.length) d.timing = estimateDayTiming(sceneObjs, els);
+    if (Array.isArray(d.events) && d.events.length && sceneNums.length) {
+      const richByNum = new Map();
+      for (const ev of d.events) {
+        for (const s of (ev.scenes || [])) {
+          const k = String(s?.number ?? s?.scene ?? '');
+          if (k && !richByNum.has(k)) richByNum.set(k, s);
+        }
+      }
+      const slots = d.timing?.slots || [];
+      const slotByNum = new Map(slots.map(sl => [String(sl.scene ?? ''), sl]));
+      const headers = d.events.filter(e => ['Production Call', 'Breakfast RTS', 'General Crew Call'].includes(e.kind));
+      const footers = d.events.filter(e => ['Lunch', 'Camera Wrap', 'Crew Out'].includes(e.kind));
+      const shootEvents = [];
+      let cur = null;
+      sceneNums.forEach((num, idx) => {
+        const scObj = scMap.get(num) || {};
+        const rich = richByNum.get(num) || {};
+        const slot = slotByNum.get(num) || slots[idx] || {};
+        const loc = String(scObj.location || rich.location || 'LOCATION TBD').trim();
+        const start = slot.start || rich.start || '';
+        const end = slot.end || rich.end || '';
+        const merged = { ...scObj, ...rich, number: num, location: loc, start, end };
+        if (!cur || cur.location.toUpperCase() !== loc.toUpperCase()) {
+          cur = { kind: 'SHOOT', location: loc, sceneNumbers: [], scenes: [], start, end };
+          shootEvents.push(cur);
+        }
+        cur.sceneNumbers.push(num);
+        cur.scenes.push(merged);
+        if (end) cur.end = end;
+      });
+      const lastEnd = shootEvents.at(-1)?.end;
+      if (lastEnd) {
+        footers.forEach(f => {
+          if (f.kind === 'Camera Wrap' || f.kind === 'Crew Out') {
+            f.start = lastEnd;
+            f.end = lastEnd;
+          }
+        });
+      }
+      d.events = [...headers, ...shootEvents, ...footers];
+    }
   });
   if (edited.applied && edited.applied.length) {
     llmUndoStack.push(snapshot);
