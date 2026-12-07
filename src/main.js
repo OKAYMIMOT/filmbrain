@@ -523,8 +523,9 @@ ipcMain.handle('llmEditSchedule', wrap(async ({ instruction, info } = {}) => {
     }
     const prevSet = prevByDay.get(d.number);
     const sameSet = prevSet && prevSet.size === sceneNums.length && sceneNums.every(n => prevSet.has(n));
-    if (sameSet && d.timing) return;
-    if (sceneObjs.length) d.timing = estimateDayTiming(sceneObjs, els);
+    if (!(sameSet && d.timing) && sceneObjs.length) {
+      d.timing = estimateDayTiming(sceneObjs, els);
+    }
     if (Array.isArray(d.events) && d.events.length && sceneNums.length) {
       const richByNum = new Map();
       for (const ev of d.events) {
