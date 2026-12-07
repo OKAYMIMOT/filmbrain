@@ -9,7 +9,17 @@ generated:
 
 # FilmBrain Development Log
 
-## 2026-12-05 - Production-Ready Features, 13h Grading & Playwright Walkthrough
+## 2026-12-06 - Local AI Direction, Undo Stack, Export Sync & Google Sheets OAuth
+* **Accomplished**:
+  * Fixed deterministic `swap_scenes` regex in `src/local_llm.js` (`switch scene 10 with scene 9`) and normalized string vs. object scene IDs.
+  * Added Enter-to-submit on `#ai-prompt` and removed the unused `Rebuild` button in `renderer/index.html`.
+  * Added `llmUndoStack` (20 snapshots) in `src/main.js` supporting `undo`, `change it back`, `revert`, `go back`, and `jirraffe`.
+  * Rebuilt `d.locations` and `d.events` (`SHOOT` blocks, `timing.slots`, `Camera Wrap` / `Crew Out`) on `llmEditSchedule` edits—including same-day swaps—so HTML, PDF, and XLSX exports reflect all changes.
+  * Updated `googleClientId()` in `src/main.js` (`820418244904-40ppqip1tdkhcsvfh2t4rh820dljkv0t.apps.googleusercontent.com`) and updated `googleWriteSchedule` to load full `shoot_days` with `events` from SQLite.
+* **Current State**:
+  * All 11 `npm test` suites and `test/local_llm.test.js` pass; `main` pushed at `0c108da`.
+* **Next Steps**:
+  1. Continue testing live exports and Google Sheets sync via `FilmBrain.lnk`.
 * **Accomplished**:
   * Swapped `better-sqlite3` for `sql.js` (zero native compilation) and secured Claude API key with Electron `safeStorage`.
   * Fixed duplicate scenes bug when approving revised scripts (`superseded` status).
