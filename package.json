@@ -6,7 +6,14 @@
     "start": "electron .",
     "rebuild": "echo No native rebuild needed",
     "director": "node scripts/agent-director.js",
+    "dist": "electron-builder --win portable",
     "test": "node src/script.test.js && node src/ops.test.js && node src/more.test.js && node src/notes.test.js && node src/risk.test.js && node src/google.test.js && node src/production_input.test.js && node src/ingest.test.js && node src/schedule_xlsx.test.js && node figma-plugin/rop_schedule.test.js && node figma-plugin/schedule_html.test.js"
+  },
+  "build": {
+    "appId": "com.filmbrain.app",
+    "productName": "FilmBrain",
+    "files": ["src/**/*", "renderer/**/*", "figma-plugin/schedule_html.js", "figma-plugin/rop_schedule.js", "package.json"],
+    "win": { "target": "portable" }
   },
   "dependencies": {
     "jszip": "^3.10.2",
@@ -17,7 +24,8 @@
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
-    "electron": "^33.0.0"
+    "electron": "^33.0.0",
+    "electron-builder": "^26.18.0"
   },
   "allowScripts": {
     "electron": true
