@@ -167,8 +167,15 @@ function applyScheduleEdits(daysInput, infoInput = {}, actions = []) {
           days.sort((a, b) => Number(a.number) - Number(b.number));
         }
         dest.scenes = dest.scenes || [];
-        if (act.position === 'start') dest.scenes.unshift(movedScene);
-        else dest.scenes.push(movedScene);
+        let insertIdx = act.position === 'start' ? 0 : dest.scenes.length;
+        if (act.afterScene != null) {
+          const afterIdx = dest.scenes.findIndex(s => normSceneId(s.number) === normSceneId(act.afterScene));
+          if (afterIdx !== -1) insertIdx = afterIdx + 1;
+        } else if (act.beforeScene != null) {
+          const beforeIdx = dest.scenes.findIndex(s => normSceneId(s.number) === normSceneId(act.beforeScene));
+          if (beforeIdx !== -1) insertIdx = beforeIdx;
+        }
+        dest.scenes.splice(insertIdx, 0, movedScene);
         applied.push(`Moved scene ${movedScene.number} to Day ${dest.number}`);
       }
     } else if (type === 'swap_scenes' && act.sceneA != null && act.sceneB != null) {
@@ -304,7 +311,7 @@ async function interpretScheduleInstruction(userDataPath, instruction, days, inf
       '- {"type":"set_crew_call","time":"7:30 AM","day":1} (omit "day" to apply to all days)',
       '- {"type":"set_project_title","title":"New Title"}',
       '- {"type":"set_day_date","day":1,"date":"2026-05-12"}',
-      '- {"type":"move_scene","scene":"9","toDay":2,"position":"start"} ("position" is "start" or "end")',
+      '- {"type":"move_scene","scene":"9","toDay":2,"afterScene":"35","beforeScene":"17","position":"end"} (use "afterScene" or "beforeScene" for exact placement, or "position":"start"/"end")',
       '- {"type":"swap_scenes","sceneA":"15","sceneB":"10"}',
       '- {"type":"swap_days","dayA":1,"dayB":2}',
       '- {"type":"group_by_location","day":1} (omit "day" to group all days)',
