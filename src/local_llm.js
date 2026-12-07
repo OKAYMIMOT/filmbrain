@@ -304,6 +304,13 @@ async function getSession(userDataPath) {
 }
 
 async function interpretScheduleInstruction(userDataPath, instruction, days, info) {
+  const swapMatch = String(instruction || '').trim().match(/^(?:switch|swap)\s+scenes?\s+([a-z0-9-]+)\s+(?:and|with|&)\s+([a-z0-9-]+)$/i);
+  if (swapMatch) {
+    return {
+      summary: `Swapped scene ${swapMatch[1]} and scene ${swapMatch[2]}`,
+      actions: [{ type: 'swap_scenes', sceneA: swapMatch[1], sceneB: swapMatch[2] }]
+    };
+  }
   const { context, session } = await getSession(userDataPath);
   try {
     const summaryJson = JSON.stringify(summarizeScheduleForPrompt(days, info));
