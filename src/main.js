@@ -33,6 +33,7 @@ ipcMain.handle('setKey', wrap(k => {
 }));
 // Desktop OAuth clients are public identifiers; never put a client secret in this app.
 const googleClientId = () => process.env.FILMBRAIN_GOOGLE_CLIENT_ID || '820418244904-f7lqu117engjl9cjnspo8vqda2c4a92r.apps.googleusercontent.com';
+const googleClientSecret = () => process.env.FILMBRAIN_GOOGLE_CLIENT_SECRET || setting('google_client_secret', '');
 const saveGoogleAuth = auth => {
   if (!safeStorage.isEncryptionAvailable()) throw new Error('Secure token storage is unavailable on this device.');
   db.prepare("INSERT OR REPLACE INTO settings VALUES('google_auth',?)").run('enc:' + safeStorage.encryptString(JSON.stringify(auth)).toString('base64'));
@@ -45,7 +46,7 @@ const readGoogleAuth = () => {
 };
 ipcMain.handle('googleStatus', wrap(() => ({ connected:!!readGoogleAuth(), configured:!!googleClientId() })));
 ipcMain.handle('googleConnect', wrap(async () => {
-  const auth = await google.connect(googleClientId(), url => shell.openExternal(url));
+  const auth = await google.connect(googleClientId(), url => shell.openExternal(url), googleClientSecret());
   if (!auth.refresh_token) throw new Error('Google did not return an offline refresh token. Disconnect FilmBrain in your Google Account settings, then connect again.');
   saveGoogleAuth({ ...auth, expires_at:Date.now() + auth.expires_in * 1000 });
   return { connected:true };
@@ -59,7 +60,7 @@ ipcMain.handle('googleWriteSchedule', wrap(async ({days,info}={}) => {
   if(!Array.isArray(days))throw new Error('Build a schedule before saving it to Google Sheets.');
   const auth = readGoogleAuth(); if (!auth) throw new Error('Connect Google Sheets first.');
   const currentId = db.prepare("SELECT value FROM settings WHERE key='google_sheet_id'").get()?.value;
-  const result = await google.writeSchedule(auth, googleClientId(), currentId, days, info||{});
+  const result = await google.writeSchedule(auth, googleClientId(), currentId, days, info||{}, googleClientSecret());
   saveGoogleAuth(result.auth);
   db.prepare("INSERT OR REPLACE INTO settings VALUES('google_sheet_id',?)").run(result.spreadsheetId);
   await shell.openExternal(result.url); return { url:result.url };
