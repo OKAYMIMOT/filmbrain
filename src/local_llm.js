@@ -171,6 +171,24 @@ function applyScheduleEdits(daysInput, infoInput = {}, actions = []) {
         else dest.scenes.push(movedScene);
         applied.push(`Moved scene ${movedScene.number} to Day ${dest.number}`);
       }
+    } else if (type === 'swap_scenes' && act.sceneA != null && act.sceneB != null) {
+      const idA = normSceneId(act.sceneA);
+      const idB = normSceneId(act.sceneB);
+      let locA = null;
+      let locB = null;
+      for (const d of days) {
+        for (let i = 0; i < (d.scenes || []).length; i++) {
+          const sid = normSceneId(d.scenes[i].number);
+          if (!locA && sid === idA) locA = { d, i };
+          else if (!locB && sid === idB) locB = { d, i };
+        }
+      }
+      if (locA && locB) {
+        const tmp = locA.d.scenes[locA.i];
+        locA.d.scenes[locA.i] = locB.d.scenes[locB.i];
+        locB.d.scenes[locB.i] = tmp;
+        applied.push(`Swapped scene ${act.sceneA} and scene ${act.sceneB}`);
+      }
     } else if (type === 'swap_days' && act.dayA != null && act.dayB != null) {
       const a = days.find(x => Number(x.number) === Number(act.dayA));
       const b = days.find(x => Number(x.number) === Number(act.dayB));
@@ -287,6 +305,7 @@ async function interpretScheduleInstruction(userDataPath, instruction, days, inf
       '- {"type":"set_project_title","title":"New Title"}',
       '- {"type":"set_day_date","day":1,"date":"2026-05-12"}',
       '- {"type":"move_scene","scene":"9","toDay":2,"position":"start"} ("position" is "start" or "end")',
+      '- {"type":"swap_scenes","sceneA":"15","sceneB":"10"}',
       '- {"type":"swap_days","dayA":1,"dayB":2}',
       '- {"type":"group_by_location","day":1} (omit "day" to group all days)',
       '- {"type":"update_scene_note","scene":"9","note":"Bring extra batteries"}',
