@@ -159,7 +159,7 @@
         footer{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;margin:6px 4px 0;border-top:1px solid #111;padding-top:3px;font-size:8pt}
         footer span:nth-child(2){text-align:center}footer span:last-child{text-align:right}
         @media screen{body{background:#eee}.day-page{background:#fff;margin:16px auto;padding:.28in;width:10.44in;min-height:7.94in;box-shadow:0 2px 12px #0002}}
-        @media print{body{background:#fff}.day-page{width:100%;margin:0 0 16px;padding:0;break-after:auto;page-break-after:auto}.frame-slot{min-height:.70in;max-height:1.05in;margin-bottom:3px}.frame-slot img{max-height:1.05in}}
+        @media print{body{background:#fff}.day-page{width:100%;margin:0;padding:0;break-before:page;page-break-before:always;break-after:page;page-break-after:always}.day-page:first-child{break-before:auto;page-break-before:auto}.day-page:last-child{break-after:auto;page-break-after:auto}.frame-slot{min-height:.70in;max-height:1.05in;margin-bottom:3px}.frame-slot img{max-height:1.05in}}
       </style></head><body>${pages}</body></html>`;
   }
 
