@@ -9,6 +9,17 @@ generated:
 
 # FilmBrain Development Log
 
+## 2026-12-08 - Verified Storyboard Frame Matching Complete (`3e98d50`, `025549d`)
+* **Accomplished**:
+  * Audited live `project.db` (`39/39` matched frames exact) and fixed the remaining 3 edge cases:
+    * Validated OCR `shotId`s against `scheduleFrameIds` in `src/main.js` so garbled OCR IDs (e.g. `4C-2`, `44-6X`) fall through to Two-Pass Gemini Vision (`gemini-3.5-flash-lite`, auto-loaded from gitignored `.env.local`) instead of sitting trapped in `byId`.
+    * Populated Review Frames dropdowns with script-sorted exact frame IDs + descriptions (`1-1`, `1-2`, `26-1`, etc.), persisted `matchedId` from Gemini Vision, and sorted panels in natural ascending order (`compareScriptOrder`) regardless of drop order.
+    * Removed the user-facing Gemini API key input and cleared the example placeholder text in `#ai-prompt` (`renderer/index.html`).
+  * User confirmed live end-to-end verification succeeded (`"THAT WORKED!"`).
+* **Current State**:
+  * All `14` `npm test` suites pass; `main` is synced and verified.
+* **Next Step**: **Rebuild the portable Windows binary (`npm run dist`) if needed for desktop shortcut distribution, or proceed to the next FilmBrain feature.**
+
 ## 2026-12-08 - Exact Outer-Margin Storyboard Label & Caption OCR Fix
 * **Accomplished**:
   * Inspected live `project.db` and real storyboard PNG (`Screenshot 2026-12-06 153636.png`) and found the root cause of frame mismatches: `detectStoryboardPanels` cropped tightly around only the drawing box, slicing off the printed frame numbers (`1-1`, `1-2`, `1-3`, `2-1`, `2-2`, `2-6`) sitting *above* each panel and the printed scene descriptions sitting *below* each panel.
