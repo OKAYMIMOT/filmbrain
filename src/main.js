@@ -400,6 +400,9 @@ const loadScenes = () => db.prepare("SELECT s.*,d.kind source_kind,d.name source
         }
       }
     }
+    const nums = s => new Set(String(s || '').toLowerCase().match(/\b\d+[a-z]?\b/g) || []);
+    for (const cand of pool) cand.nums = nums(cand.caption);
+    const unmatchedFrames = [];
     for (const d of r.days || []) {
       for (const ev of d.events || []) {
         if (ev.kind !== 'SHOOT') continue;
@@ -409,22 +412,37 @@ const loadScenes = () => db.prepare("SELECT s.*,d.kind source_kind,d.name source
             if (fr.imageDataUrl) continue;
             const key = String(fr.id || '').trim().replace(/[.\s]+/g, '-').toUpperCase();
             if (key && byId.has(key)) { fr.imageDataUrl = byId.get(key); continue; }
-            let best = null, bestScore = 0;
-            for (const cand of pool) {
-              if (cand.used || !cand.words.size) continue;
-              let score = 0;
-              for (const w of scWords) if (cand.words.has(w)) score++;
-              if (score > bestScore) { bestScore = score; best = cand; }
-            }
-            if (best && bestScore >= 1) { best.used = true; fr.imageDataUrl = best.dataUrl; continue; }
-            const sceneNum = key.split('-')[0];
-            const byScene = sceneNum ? pool.find(c => !c.used && c.words.has(sceneNum)) : null;
-            if (byScene) { byScene.used = true; fr.imageDataUrl = byScene.dataUrl; continue; }
-            const next = pool.find(c => !c.used);
-            if (next) { next.used = true; fr.imageDataUrl = next.dataUrl; }
+            unmatchedFrames.push({ fr, key, scWords, sceneNum: key.split('-')[0].toLowerCase() });
           }
         }
       }
+    }
+    // Pass 2: global best-score assignment so earlier frames never steal keyword/scene matches from later frames
+    const pairs = [];
+    for (let fi = 0; fi < unmatchedFrames.length; fi++) {
+      const { scWords, sceneNum } = unmatchedFrames[fi];
+      for (let pi = 0; pi < pool.length; pi++) {
+        const cand = pool[pi];
+        if (cand.used) continue;
+        let score = 0;
+        for (const w of scWords) if (cand.words.has(w)) score += 2;
+        if (sceneNum && cand.nums.has(sceneNum)) score += 3;
+        if (score > 0) pairs.push({ fi, pi, score });
+      }
+    }
+    pairs.sort((a, b) => b.score - a.score);
+    for (const { fi, pi } of pairs) {
+      const item = unmatchedFrames[fi];
+      const cand = pool[pi];
+      if (item.fr.imageDataUrl || cand.used) continue;
+      cand.used = true;
+      item.fr.imageDataUrl = cand.dataUrl;
+    }
+    // Pass 3: sequential fallback only for frames still unmatched
+    for (const { fr } of unmatchedFrames) {
+      if (fr.imageDataUrl) continue;
+      const next = pool.find(c => !c.used);
+      if (next) { next.used = true; fr.imageDataUrl = next.dataUrl; }
     }
   }
   db.exec('DELETE FROM shoot_days'); const ins = db.prepare('INSERT INTO shoot_days(number,date,json) VALUES(?,?,?)');

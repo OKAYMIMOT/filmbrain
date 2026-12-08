@@ -359,33 +359,59 @@ async function matchPanelsWithVision(panels, scenes) {
   if (!withImages.length) return null;
   const url = process.env.FILMBRAIN_VISION_URL || 'http://127.0.0.1:11434/v1/chat/completions';
   const model = process.env.FILMBRAIN_VISION_MODEL || 'qwen2.5vl';
-  const sceneList = scenes.map(s => ({ number: s.number, location: s.location || '', description: String(s.description || s.heading || '').slice(0, 140) }));
-  const content = [
-    { type: 'text', text: `Match each storyboard panel image (labeled by panelIndex) to the best matching scene number.\nReturn ONLY valid JSON: {"matches":[{"panelIndex":0,"scene":"9-1"}]}\nScenes: ${JSON.stringify(sceneList)}` },
-    ...withImages.slice(0, 16).flatMap(p => [
-      { type: 'text', text: `panelIndex ${p.index}${p.shotId ? ` (shotId: ${p.shotId})` : ''}${p.caption ? ` (caption: ${p.caption})` : ''}:` },
-      { type: 'image_url', image_url: { url: p.dataUrl } }
-    ])
-  ];
-  try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ model, temperature: 0.1, max_tokens: 500, messages: [{ role: 'user', content }] }),
-      signal: AbortSignal.timeout(8000)
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    const text = data?.choices?.[0]?.message?.content || '';
-    const parsed = extractJsonObject(text);
-    return Array.isArray(parsed.matches) ? parsed.matches : null;
-  } catch {
-    return null;
+  const allMatches = [];
+  const usedScenes = new Set();
+  const batchSize = 4;
+
+  for (let i = 0; i < withImages.length; i += batchSize) {
+    const batch = withImages.slice(i, i + batchSize);
+    const remainingScenes = scenes
+      .filter(s => !usedScenes.has(String(s.number || '').trim().toUpperCase()))
+      .map(s => ({ number: s.number, location: s.location || '', description: String(s.description || s.heading || '').slice(0, 140) }));
+    if (!remainingScenes.length) break;
+
+    const content = [
+      { type: 'text', text: `Match each storyboard panel image (labeled by panelIndex) to the best matching scene number. Each scene can only be matched once.\nReturn ONLY valid JSON: {"matches":[{"panelIndex":0,"scene":"9-1"}]}\nScenes: ${JSON.stringify(remainingScenes)}` },
+      ...batch.flatMap(p => [
+        { type: 'text', text: `panelIndex ${p.index}${p.shotId ? ` (shotId: ${p.shotId})` : ''}${p.caption ? ` (caption: ${p.caption})` : ''}:` },
+        { type: 'image_url', image_url: { url: p.dataUrl } }
+      ])
+    ];
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model, temperature: 0.1, max_tokens: 800, messages: [{ role: 'user', content }] }),
+        signal: AbortSignal.timeout(30000)
+      });
+      if (!res.ok) return allMatches.length ? allMatches : null;
+      const data = await res.json();
+      const text = data?.choices?.[0]?.message?.content || '';
+      const parsed = extractJsonObject(text);
+      if (Array.isArray(parsed.matches)) {
+        for (const m of parsed.matches) {
+          const scKey = String(m.scene || '').trim().toUpperCase();
+          if (scKey && !usedScenes.has(scKey)) {
+            usedScenes.add(scKey);
+            allMatches.push(m);
+          }
+        }
+      }
+    } catch {
+      if (i === 0) return null;
+      break;
+    }
   }
+  return allMatches.length ? allMatches : null;
 }
 
 async function matchPanelsWithLlm(userDataPath, panels, scenes) {
   if (!panels?.length || !scenes?.length) return null;
+  try {
+    const { matchPanelsWithClip } = require('./clip_matcher');
+    const clipMatches = await matchPanelsWithClip(userDataPath, panels, scenes);
+    if (clipMatches?.length) return clipMatches;
+  } catch {}
   const visionMatches = await matchPanelsWithVision(panels, scenes);
   if (visionMatches?.length) return visionMatches;
   if (!findInstalledModel(userDataPath)) return null;

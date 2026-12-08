@@ -4,10 +4,21 @@ title: FilmBrain Development Log
 description: Reverse-chronological log of architecture, schema, and session changes for FilmBrain.
 generated:
   by: antigravity/gemini-4-hydrogen
-  at: 2026-12-04T22:00:00Z
+  at: 2026-12-07T14:17:00Z
 ---
 
 # FilmBrain Development Log
+
+## 2026-12-07 - Zero-Cost Local CLIP Storyboard Frame Matching
+* **Accomplished**:
+  * Diagnosed why `loose_board_panels` fell back to sequential matching: Ollama (`127.0.0.1:11434`) is not installed, `qwen2.5-3b-instruct-q4_k_m.gguf` is text-only, and OCR on pencil/ink storyboard drawings yields empty `shotId`s.
+  * Built `src/clip_matcher.js` using `@huggingface/transformers` (`Xenova/clip-vit-base-patch32`, `q8` ONNX cached in `AppData\Roaming\filmbrain\hf-cache`) + `hungarianMax` (Hungarian algorithm) over deduplicated unique scenes — 100% local, `$0` API cost.
+  * Updated `src/local_llm.js` (`matchPanelsWithLlm`) to run `matchPanelsWithClip` first (and removed paid Claude Vision calls), and replaced greedy sequential matching in `src/main.js` with a 3-pass global assignment (`byId`/CLIP -> global keyword + `nums()` scene-number scoring -> sequential fallback).
+  * Added `src/clip_matcher.test.js` to `npm test` and verified live matching on `project.db` (`44` panels -> `44` unique scenes in `2.8s`).
+* **Current State**:
+  * All `12` `npm test` suites pass.
+* **Next Steps**:
+  1. Launch FilmBrain (`npm start`) and verify matched storyboard frames in the schedule UI and exports.
 
 ## 2026-12-06 - Export Parity (XLSX, PDF, Google Sheets) & Storyboard OCR
 * **Accomplished**:
