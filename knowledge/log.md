@@ -9,6 +9,14 @@ generated:
 
 # FilmBrain Development Log
 
+## 2026-12-08 - Verification, Commit & Push (`0e40d8c`)
+* **Accomplished**:
+  * Verified all `12` `npm test` suites pass (`script`, `ops`, `more`, `notes`, `risk`, `google`, `production_input`, `ingest`, `clip_matcher`, `schedule_xlsx`, `rop_schedule`, `schedule_html`).
+  * Verified Electron desktop app boots cleanly via `npm start`.
+  * Committed `src/clip_matcher.js`, `src/clip_matcher.test.js`, `src/local_llm.js`, `src/main.js`, `package.json`, `package-lock.json`, and `knowledge/` updates (`0e40d8c`) and pushed to `origin/main`.
+* **Current State**:
+  * `main` is clean and synced at `0e40d8c` with all 12 test suites passing.
+
 ## 2026-12-07 - Zero-Cost Local CLIP Storyboard Frame Matching
 * **Accomplished**:
   * Diagnosed why `loose_board_panels` fell back to sequential matching: Ollama (`127.0.0.1:11434`) is not installed, `qwen2.5-3b-instruct-q4_k_m.gguf` is text-only, and OCR on pencil/ink storyboard drawings yields empty `shotId`s.
