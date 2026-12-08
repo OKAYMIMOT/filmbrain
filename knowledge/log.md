@@ -9,6 +9,12 @@ generated:
 
 # FilmBrain Development Log
 
+## 2026-12-08 - Exact Outer-Margin Storyboard Label & Caption OCR Fix
+* **Accomplished**:
+  * Inspected live `project.db` and real storyboard PNG (`Screenshot 2026-12-06 153636.png`) and found the root cause of frame mismatches: `detectStoryboardPanels` cropped tightly around only the drawing box, slicing off the printed frame numbers (`1-1`, `1-2`, `1-3`, `2-1`, `2-2`, `2-6`) sitting *above* each panel and the printed scene descriptions sitting *below* each panel.
+  * Fixed `sliceStoryboardImage` in `src/main.js` to keep the clean artwork crop for `dataUrl` while cropping & 2x-upscaling the exact white label band **above** each box and caption band **below** each box (clamped against neighbor rows) for Tesseract OCR, plus saving `contextDataUrl` (artwork + label + caption) for Gemini Vision (`src/vision_matcher.js`) if any panel ever lacks an OCR `shotId`.
+  * Verified live on `Screenshot 2026-12-06 153636.png`: 6/6 panels extracted exact `shotId`s (`1-1`, `1-2`, `1-3`, `2-1`, `2-2`, `2-6`) and verbatim scene descriptions; all `14` `npm test` suites pass.
+
 ## 2026-12-08 - Full Schedule Context, Two-Pass Describe-Align-Verify & Correction Memory
 * **Accomplished**:
   * **Upgrade 1 (Full Shooting Schedule Context)**: Fixed `src/main.js` so `allFrames` passes `int_ext`, `location`, `tod`, `characters`, `frameNotes` (`fr.frame`), `requirements` (props/gear), and clean `description` (never raw JSON `scItem.body`) to both Gemini Vision and local CLIP fusion (`src/clip_matcher.js`).

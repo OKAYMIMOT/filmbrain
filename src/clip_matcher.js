@@ -79,8 +79,8 @@ function extractShotIdsFromText(text) {
     const k = normKey(raw).replace(/^0+(?=\d)/, '').replace(/-0+(?=\d)/g, '-');
     if (k) found.add(k);
   };
-  // Explicit paired IDs: 1-1, 12A-2, 04.01
-  for (const m of src.matchAll(/\b(\d{1,3}[A-Z]?[-.]\d{1,3}[A-Z]?)\b/gi)) {
+  // Explicit paired IDs: 1-1, 1 - 1, 12A-2, 5-2L, 04.01
+  for (const m of src.matchAll(/\b(\d{1,3}[A-Z]?\s*[-.]\s*\d{1,3}[A-Z]?)\b/gi)) {
     add(m[1]);
   }
   // Labeled scene/shot IDs: SC 4, Scene 4A, Shot 12-2, Panel 3

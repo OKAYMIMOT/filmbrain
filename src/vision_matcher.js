@@ -270,7 +270,7 @@ async function matchPanelsWithGemini(apiKey, panels, scenes, options = {}) {
   const validPanels = [];
   for (let i = 0; i < panels.length; i++) {
     const p = panels[i];
-    const parsed = parseDataUrl(p?.dataUrl);
+    const parsed = parseDataUrl(p?.contextDataUrl || p?.dataUrl);
     if (!parsed) continue;
     validPanels.push({
       panelIndex: i,

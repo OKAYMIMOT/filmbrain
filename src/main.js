@@ -190,10 +190,10 @@ async function sliceStoryboardImage(filePath) {
   if (detected.length > 0) {
     for (const box of detected) {
       const crop = img.crop(box);
-      if (!crop.isEmpty()) panels.push({ crop, w: box.width, h: box.height });
+      if (!crop.isEmpty()) panels.push({ crop, box, w: box.width, h: box.height });
     }
   } else if (width <= height * 1.4) {
-    panels.push({ crop: img, w: width, h: height });
+    panels.push({ crop: img, box: { x: 0, y: 0, width, height }, w: width, h: height });
   } else {
     const cols = Math.min(4, Math.max(2, Math.round(width / (height * 0.8))));
     const rows = height >= 500 ? 2 : 1;
@@ -202,8 +202,9 @@ async function sliceStoryboardImage(filePath) {
       for (let c = 0; c < cols; c++) {
         const w = c === cols - 1 ? width - c * panelW : panelW, h = r === rows - 1 ? height - r * panelH : panelH;
         const padX = Math.round(w * 0.03), padY = Math.round(h * 0.03);
-        const crop = img.crop({ x: c * panelW + padX, y: r * panelH + padY, width: Math.max(20, w - padX * 2), height: Math.max(20, h - padY * 2) });
-        if (!crop.isEmpty()) panels.push({ crop, w: Math.max(20, w - padX * 2), h: Math.max(20, h - padY * 2) });
+        const box = { x: c * panelW + padX, y: r * panelH + padY, width: Math.max(20, w - padX * 2), height: Math.max(20, h - padY * 2) };
+        const crop = img.crop(box);
+        if (!crop.isEmpty()) panels.push({ crop, box, w: box.width, h: box.height });
       }
     }
   }
@@ -214,19 +215,65 @@ async function sliceStoryboardImage(filePath) {
     const { extractShotIdsFromText } = require('./clip_matcher');
     const out = [];
     for (const p of panels) {
-      let shotId = '', caption = '';
+      let shotId = '', caption = '', contextDataUrl = '';
       try {
-        const header = p.crop.crop({ x: 0, y: 0, width: p.w, height: Math.min(p.h, Math.max(36, Math.round(p.h * 0.18))) });
-        const { data: { text: hText } } = await worker.recognize(header.toPNG());
-        const footerY = Math.max(0, Math.round(p.h * 0.72));
-        const footer = p.crop.crop({ x: 0, y: footerY, width: p.w, height: Math.max(24, p.h - footerY) });
-        const { data: { text: fText } } = await worker.recognize(footer.toPNG());
+        const b = p.box;
+        // Find vertical neighbor bounds in the same column so header/footer margins never bleed across rows
+        const sameCol = detected.filter(o => o !== b && Math.min(o.x + o.width, b.x + b.width) > Math.max(o.x, b.x));
+        const prevBottom = sameCol.filter(o => o.y + o.height <= b.y).reduce((m, o) => Math.max(m, o.y + o.height), 0);
+        const nextTop = sameCol.filter(o => o.y >= b.y + b.height).reduce((m, o) => Math.min(m, o.y), height);
+
+        // Label strip ABOVE the artwork box (where frame numbers like "1-1", "2-6" sit)
+        const aboveGap = b.y - prevBottom;
+        const aboveH = Math.min(aboveGap > 8 ? Math.max(18, Math.round(aboveGap * 0.45)) : 0, Math.max(36, Math.round(b.height * 0.22)));
+        const aboveY = Math.max(prevBottom, b.y - aboveH);
+        const xPad = Math.max(0, b.x - 8);
+        const wPad = Math.min(width - xPad, b.width + 16);
+
+        // Caption strip BELOW the artwork box (where printed scene descriptions sit)
+        const belowGap = nextTop - (b.y + b.height);
+        const belowH = nextTop < height
+          ? Math.max(0, Math.min(belowGap - Math.max(22, Math.round(belowGap * 0.35)), Math.max(60, Math.round(b.height * 0.42))))
+          : Math.min(height - (b.y + b.height), Math.max(60, Math.round(b.height * 0.42)));
+        const belowY = b.y + b.height;
+
+        let hText = '', fText = '';
+        if (aboveH >= 10) {
+          const headerCrop = img.crop({ x: xPad, y: aboveY, width: Math.min(wPad, Math.max(140, Math.round(wPad * 0.6))), height: aboveH });
+          if (!headerCrop.isEmpty()) {
+            const up = headerCrop.resize({ width: headerCrop.getSize().width * 2 });
+            const { data: { text } } = await worker.recognize(up.toPNG());
+            hText = String(text || '');
+          }
+        }
+        if (belowH >= 14) {
+          const footerCrop = img.crop({ x: xPad, y: belowY, width: wPad, height: belowH });
+          if (!footerCrop.isEmpty()) {
+            const up = footerCrop.resize({ width: footerCrop.getSize().width * 2 });
+            const { data: { text } } = await worker.recognize(up.toPNG());
+            fText = String(text || '');
+          }
+        }
+        // Fallback: if no outside margins exist (single full-bleed panel), scan inside top/bottom
+        if (!hText.trim() && !fText.trim()) {
+          const innerH = p.crop.crop({ x: 0, y: 0, width: p.w, height: Math.min(p.h, Math.max(36, Math.round(p.h * 0.18))) });
+          const { data: { text } } = await worker.recognize(innerH.toPNG());
+          hText = String(text || '');
+        }
         const headerIds = extractShotIdsFromText(hText);
         const footerIds = extractShotIdsFromText(fText);
         shotId = headerIds[0] || footerIds[0] || '';
-        caption = `${String(hText || '')} ${String(fText || '')}`.replace(/\s+/g, ' ').trim();
+        caption = String(fText || hText || '').replace(/\s+/g, ' ').trim();
+
+        // Save full-margin context crop (artwork + label above + caption below) for Gemini Vision fallback if shotId is empty
+        const ctxY = aboveY;
+        const ctxH = Math.min(height - ctxY, (belowY + belowH) - ctxY);
+        if (ctxH > b.height + 10) {
+          const ctxCrop = img.crop({ x: xPad, y: ctxY, width: wPad, height: ctxH });
+          if (!ctxCrop.isEmpty()) contextDataUrl = ctxCrop.toDataURL();
+        }
       } catch {}
-      out.push({ shotId, caption, dataUrl: p.crop.toDataURL() });
+      out.push({ shotId, caption, dataUrl: p.crop.toDataURL(), ...(contextDataUrl ? { contextDataUrl } : {}) });
     }
     return out;
   } catch {
