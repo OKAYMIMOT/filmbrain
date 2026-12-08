@@ -9,6 +9,17 @@ generated:
 
 # FilmBrain Development Log
 
+## 2026-12-08 - Per-Day Crew Call Shifting, Page Breaks, PDF Kerning Cleanup & Watermark Removal (`cb7b2df`..`7b576e4`)
+* **Accomplished**:
+  * **Per-Day Crew Call AI Direction (`cb7b2df`)**: Added deterministic `parseCrewCallInstruction()` and `shiftDayCrewCall()` in `src/local_llm.js` so commands like `"change day 2 call time to 8am"` shift that day's full timeline (`Production Call`, `Breakfast RTS`, `General Crew Call`, `SHOOT`, `Lunch`, `Camera Wrap`, `Crew Out`, and `timing.slots`) without touching other days, displayed live in `renderer/index.html`.
+  * **Per-Day Page Breaks (`58cf263`)**: Updated `@media print` in `figma-plugin/schedule_html.js` so every new shoot day starts cleanly on a new page in PDF and print.
+  * **PDF Split-Word Cleanup & Clean Exports (`9094019`, `e4a2ff3`)**: Added `src/text_clean.js` (`cleanPdfSpacing`) + `src/text_clean.test.js` to heal PDF kerning splits (`P ost-game` → `Post-game`, `W erth-es q ue` → `Werth-esque`, `P ELTING` → `PELTING`, `collector ’ s` → `collector’s`) across ingest and all exports, and stripped all visible FilmBrain watermarks and generated timestamps from HTML, PDF, XLSX, and Google Sheets.
+  * **Slash Dates (`7b576e4`)**: Formatted schedule dates in `renderer/index.html` as `MM/DD/YYYY` (`12/25/2026`) matching all exports.
+  * **Global AGY Sync**: Created private `OKAYMIMOT/agy-workspace`, updated `sync_agy.py`, and set `OKAYMIMOT/harborlight` to private.
+* **Current State**:
+  * All `15` `npm test` suites and `3` `test/local_llm.test.js` tests pass; `main` is synced at `7b576e4`.
+* **Next Step**: **Make the "Worth a quick look" counter clickable to expand the warning list, or rebuild the portable Windows binary (`npm run dist`).**
+
 ## 2026-12-08 - Verified Storyboard Frame Matching Complete (`3e98d50`, `025549d`)
 * **Accomplished**:
   * Audited live `project.db` (`39/39` matched frames exact) and fixed the remaining 3 edge cases:
