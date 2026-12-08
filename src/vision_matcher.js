@@ -1,6 +1,6 @@
 const { compareScriptOrder } = require('./clip_matcher');
 
-const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const DESCRIBE_BATCH_SIZE = 8;
 
 function parseDataUrl(dataUrl) {

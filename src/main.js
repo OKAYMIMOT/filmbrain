@@ -13,6 +13,13 @@ let db; const key = () => {
 };
 const geminiKey = () => {
   if (process.env.GEMINI_API_KEY) return process.env.GEMINI_API_KEY;
+  try {
+    const envPath = path.join(__dirname, '..', '.env.local');
+    if (fs.existsSync(envPath)) {
+      const m = fs.readFileSync(envPath, 'utf8').match(/^\s*GEMINI_API_KEY\s*=\s*(.+)\s*$/m);
+      if (m && m[1]) return m[1].trim().replace(/^['"]|['"]$/g, '');
+    }
+  } catch {}
   const v = db.prepare("SELECT value FROM settings WHERE key='gemini_api_key'").get()?.value;
   if (!v) return undefined;
   if (v.startsWith('enc:') && safeStorage.isEncryptionAvailable()) return safeStorage.decryptString(Buffer.from(v.slice(4), 'base64'));
