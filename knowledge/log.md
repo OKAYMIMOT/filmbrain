@@ -9,6 +9,13 @@ generated:
 
 # FilmBrain Development Log
 
+## 2026-12-08 - 2-Tier Storyboard Matching: PDF Coordinate Extraction + Gemini 2.5 Flash Holistic Vision
+* **Accomplished**:
+  * Built **Tier 1 (`src/pdf_storyboard.js`)**: Uses `pdfjs-dist` + a pure-JS PNG encoder to extract embedded storyboard panel images from PDF files paired directly with their exact adjacent `(x, y)` PDF vector text labels & captions (`pairImagesWithText`), wired into `approve` in `src/main.js`.
+  * Built **Tier 2 (`src/vision_matcher.js`)**: Holistic **Gemini 2.5 Flash** Vision matcher (`matchPanelsWithGemini`) that sends all numbered storyboard panels + the complete script-ordered scene list in a single multimodal JSON call so the model reads printed/handwritten labels, understands sketches, and resolves the entire shoot globally.
+  * Wired the priority cascade in `src/local_llm.js` (`Gemini 2.5 Flash Vision` → `Ollama Vision` → `4-signal Local CLIP Fusion` → `GGUF text LLM`) and added an encrypted Gemini API key setting (`safeStorage` + `GEMINI_API_KEY` env fallback) in `src/main.js`, `src/preload.js`, and `renderer/index.html`.
+  * Added `src/vision_matcher.test.js` and `src/pdf_storyboard.test.js` to `npm test`; all `14` test suites pass.
+
 ## 2026-12-08 - Autonomous Multi-Signal Storyboard Frame Matching
 * **Accomplished**:
   * Diagnosed three root causes of automatic storyboard frame mismatches: (1) `allFrames` was ordered by shuffled shoot-day instead of true script order, (2) `sliceStoryboardImage` only OCR'd the top-left 45% header and only matched `\d-\d` IDs, and (3) `clip_matcher.js` ignored panel OCR captions and scene characters.

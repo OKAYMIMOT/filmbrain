@@ -11,6 +11,13 @@ let db; const key = () => {
   if (v.startsWith('enc:') && safeStorage.isEncryptionAvailable()) return safeStorage.decryptString(Buffer.from(v.slice(4), 'base64'));
   return v;
 };
+const geminiKey = () => {
+  if (process.env.GEMINI_API_KEY) return process.env.GEMINI_API_KEY;
+  const v = db.prepare("SELECT value FROM settings WHERE key='gemini_api_key'").get()?.value;
+  if (!v) return undefined;
+  if (v.startsWith('enc:') && safeStorage.isEncryptionAvailable()) return safeStorage.decryptString(Buffer.from(v.slice(4), 'base64'));
+  return v;
+};
 const STAGES = ['development', 'pre-production', 'production', 'wrap'];
 const REQUIRED = { development: ['script', 'agency_brief'], 'pre-production': ['storyboard', 'cast_list', 'location_info', 'permit', 'insurance', 'schedule'], production: ['call_sheet'], wrap: [] };
 
@@ -31,6 +38,17 @@ ipcMain.handle('setKey', wrap(k => {
   const val = k && safeStorage.isEncryptionAvailable() ? 'enc:' + safeStorage.encryptString(k).toString('base64') : k;
   return db.prepare("INSERT OR REPLACE INTO settings VALUES('api_key',?)").run(val) && true;
 }));
+ipcMain.handle('setGeminiKey', wrap(k => {
+  const cleaned = String(k || '').trim();
+  if (!cleaned) {
+    db.prepare("DELETE FROM settings WHERE key='gemini_api_key'").run();
+    return { configured: !!process.env.GEMINI_API_KEY };
+  }
+  const val = safeStorage.isEncryptionAvailable() ? 'enc:' + safeStorage.encryptString(cleaned).toString('base64') : cleaned;
+  db.prepare("INSERT OR REPLACE INTO settings VALUES('gemini_api_key',?)").run(val);
+  return { configured: true };
+}));
+ipcMain.handle('geminiKeyStatus', wrap(() => ({ configured: !!geminiKey() })));
 // Desktop OAuth clients are public identifiers; never put a client secret in this app.
 const googleClientId = () => process.env.FILMBRAIN_GOOGLE_CLIENT_ID || '820418244904-40ppqip1tdkhcsvfh2t4rh820dljkv0t.apps.googleusercontent.com';
 const googleClientSecret = () => process.env.FILMBRAIN_GOOGLE_CLIENT_SECRET || setting('google_client_secret', '');
@@ -227,8 +245,31 @@ ipcMain.handle('approve', wrap(async id => {
   }
   if (d.kind === 'storyboard' || isStoryboard(d.name,d.text)) {
     const ext=docExt;
+    let pdfPanels=[];
+    if(ext==='.pdf' && d.path){
+      try{ pdfPanels=await require('./pdf_storyboard').extractPdfStoryboardPanels(d.path); }catch{}
+    }
     let items=parseStoryboard(d.text,d.name);
+    if(!items.length && pdfPanels.length){
+      const existing=JSON.parse(db.prepare("SELECT value FROM settings WHERE key='loose_board_panels'").get()?.value||'[]');
+      db.prepare("INSERT OR REPLACE INTO settings VALUES('loose_board_panels',?)").run(JSON.stringify([...existing,...pdfPanels]));
+      db.prepare("UPDATE documents SET kind='storyboard',stage='pre-production',status='approved',reasoning=? WHERE id=?").run(`Extracted ${pdfPanels.length} embedded PDF storyboard panel(s).`,id);
+      return true;
+    }
     if(!items.length)throw new Error('No scene/shot IDs could be matched. Use IDs such as 1-1 in the storyboard rows, or name each loose image with its matching ID (for example 1-1.jpg).');
+    if(pdfPanels.length){
+      const allFrames=items.flatMap(scene=>scene.frames||[]);
+      const unmatchedPdf=[];
+      for(const p of pdfPanels){
+        const hit=p.shotId && allFrames.find(f=>!f.imageDataUrl && String(f.id||'').trim().replace(/[.\s]+/g,'-').toUpperCase()===p.shotId.toUpperCase());
+        if(hit) hit.imageDataUrl=p.dataUrl;
+        else unmatchedPdf.push(p);
+      }
+      if(unmatchedPdf.length){
+        const existing=JSON.parse(db.prepare("SELECT value FROM settings WHERE key='loose_board_panels'").get()?.value||'[]');
+        db.prepare("INSERT OR REPLACE INTO settings VALUES('loose_board_panels',?)").run(JSON.stringify([...existing,...unmatchedPdf]));
+      }
+    }
     if(['.xlsx','.xlsm'].includes(ext))items=await attachWorkbookImages(d.path,items);
     if(['.png','.jpg','.jpeg','.webp'].includes(ext)){
       const shot=namedImageShot(d.name),mime={'.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp'}[ext];
@@ -408,7 +449,7 @@ const loadScenes = () => db.prepare("SELECT s.*,d.kind source_kind,d.name source
           }
         }
       }
-      const llmMatches = await require('./local_llm').matchPanelsWithLlm(app.getPath('userData'), pool, allFrames);
+      const llmMatches = await require('./local_llm').matchPanelsWithLlm(app.getPath('userData'), pool, allFrames, { geminiApiKey: geminiKey() });
       if (Array.isArray(llmMatches)) {
         for (const m of llmMatches) {
           const cand = pool[m.panelIndex];

@@ -405,15 +405,27 @@ async function matchPanelsWithVision(panels, scenes) {
   return allMatches.length ? allMatches : null;
 }
 
-async function matchPanelsWithLlm(userDataPath, panels, scenes) {
+async function matchPanelsWithLlm(userDataPath, panels, scenes, options = {}) {
   if (!panels?.length || !scenes?.length) return null;
+  // Tier 2A: Gemini 2.5 Flash Holistic Vision (sees all panels + full schedule in 1 call)
+  if (options.geminiApiKey) {
+    try {
+      const { matchPanelsWithGemini } = require('./vision_matcher');
+      const geminiMatches = await matchPanelsWithGemini(options.geminiApiKey, panels, scenes);
+      if (geminiMatches?.length) return geminiMatches;
+    } catch (e) {
+      console.warn('[FilmBrain] Gemini Vision fallback:', e.message);
+    }
+  }
+  // Tier 2B: Local Ollama Vision (if installed and running at 127.0.0.1:11434)
+  const visionMatches = await matchPanelsWithVision(panels, scenes);
+  if (visionMatches?.length) return visionMatches;
+  // Tier 2C: Local 4-Signal CLIP Fusion (0$ offline)
   try {
     const { matchPanelsWithClip } = require('./clip_matcher');
     const clipMatches = await matchPanelsWithClip(userDataPath, panels, scenes);
     if (clipMatches?.length) return clipMatches;
   } catch {}
-  const visionMatches = await matchPanelsWithVision(panels, scenes);
-  if (visionMatches?.length) return visionMatches;
   if (!findInstalledModel(userDataPath)) return null;
   const { context, session } = await getSession(userDataPath);
   try {
