@@ -121,10 +121,30 @@ async function dataUrlToRawImage(RawImage, dataUrl) {
 }
 
 /**
- * Match storyboard panel images to scenes locally using CLIP zero-shot embeddings + Hungarian assignment.
+ * Add a gentle monotonic sequence-order prior to a [panel][scene] similarity matrix.
+ * Keeps visually similar shots (e.g. two dialogue close-ups) aligned with script/storyboard order
+ * while still allowing strong visual matches to win anywhere.
+ */
+function applyOrderPrior(rawScores, orderWeight = 0.04) {
+  const nRows = rawScores.length;
+  const nCols = rawScores[0]?.length || 0;
+  if (!nRows || !nCols || !orderWeight) return rawScores.map(r => [...r]);
+  const maxI = Math.max(1, nRows - 1);
+  const maxJ = Math.max(1, nCols - 1);
+  return rawScores.map((row, i) =>
+    row.map((val, j) => {
+      const posDiff = Math.abs(i / maxI - j / maxJ);
+      return val + orderWeight * (1 - posDiff);
+    })
+  );
+}
+
+/**
+ * Match storyboard panel images to scenes locally using CLIP zero-shot embeddings + order-aware Hungarian assignment.
  * Costs $0 (100% local ONNX).
  */
-async function matchPanelsWithClip(userDataPath, panels, scenes) {
+async function matchPanelsWithClip(userDataPath, panels, scenes, options = {}) {
+  const { orderWeight = 0.04 } = options;
   const validPanels = panels.map((p, i) => ({ ...p, index: i })).filter(p => p.dataUrl && p.dataUrl.startsWith('data:image/'));
   if (!validPanels.length || !scenes?.length) return null;
 
@@ -168,15 +188,24 @@ async function matchPanelsWithClip(userDataPath, panels, scenes) {
   }
   if (!imgVecs.length) return null;
 
-  // Build similarity matrix [panel][scene]
-  const scores = imgVecs.map(iv => textVecs.map(tv => dot(iv, tv)));
+  // Build similarity matrix [panel][scene] and apply order-aware prior
+  const rawScores = imgVecs.map(iv => textVecs.map(tv => dot(iv, tv)));
+  const scores = applyOrderPrior(rawScores, orderWeight);
   const assigned = hungarianMax(scores);
 
-  return assigned.map(({ row, col, score }) => ({
-    panelIndex: panelIndices[row],
-    scene: uniqueScenes[col].number,
-    score
-  }));
+  return assigned.map(({ row, col, score }) => {
+    const topCandidates = scores[row]
+      .map((s, c) => ({ scene: uniqueScenes[c].number, score: s, rawScore: rawScores[row][c] }))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 3);
+    return {
+      panelIndex: panelIndices[row],
+      scene: uniqueScenes[col].number,
+      score,
+      rawScore: rawScores[row][col],
+      topCandidates
+    };
+  });
 }
 
-module.exports = { matchPanelsWithClip, hungarianMax };
+module.exports = { matchPanelsWithClip, hungarianMax, applyOrderPrior };

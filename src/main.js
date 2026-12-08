@@ -70,6 +70,18 @@ ipcMain.handle('googleWriteSchedule', wrap(async ({days,info}={}) => {
 ipcMain.handle('ingest', wrap(async files => { const out = []; for (const f of files) { try { out.push({ file: f, ...await ingest(db, key(), f, hybrid) }); } catch (e) { out.push({ file: f, error: e.message }); } } return out; }));
 ipcMain.handle('docs', wrap(() => db.prepare('SELECT id,name,kind,stage,confidence,reasoning,summary,status,created FROM documents ORDER BY id DESC').all()));
 ipcMain.handle('clearDocs', wrap(() => { db.exec("DELETE FROM elements; DELETE FROM scenes; DELETE FROM documents; DELETE FROM shoot_days; DELETE FROM settings WHERE key='loose_board_panels';"); return true; }));
+ipcMain.handle('getBoardPanels', wrap(() => {
+  const panels = JSON.parse(db.prepare("SELECT value FROM settings WHERE key='loose_board_panels'").get()?.value || '[]');
+  const scenes = db.prepare('SELECT number, location, heading FROM scenes ORDER BY id').all();
+  return { panels, scenes };
+}));
+ipcMain.handle('assignBoardPanel', wrap(({ index, scene }) => {
+  const panels = JSON.parse(db.prepare("SELECT value FROM settings WHERE key='loose_board_panels'").get()?.value || '[]');
+  if (index < 0 || index >= panels.length) throw Error('Invalid panel index');
+  panels[index] = { ...panels[index], shotId: scene ? String(scene).trim() : '' };
+  db.prepare("INSERT OR REPLACE INTO settings VALUES('loose_board_panels',?)").run(JSON.stringify(panels));
+  return { ok: true, index, shotId: panels[index].shotId };
+}));
 ipcMain.handle('reclassify', wrap((id, kind) => db.prepare("UPDATE documents SET kind=?, confidence=1, reasoning='Set by you.' WHERE id=?").run(kind, id) && true));
 ipcMain.handle('reject', wrap(id => db.prepare("UPDATE documents SET status='rejected' WHERE id=?").run(id) && true));
 function findGutterSegments(length, isGutterFn, minSegmentSize) {
