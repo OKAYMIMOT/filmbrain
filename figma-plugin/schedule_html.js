@@ -3,9 +3,6 @@
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.FilmBrainScheduleHtml = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
-  const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  })[char]);
   const cleanText = (value) => String(value ?? '')
     .replace(/([A-Za-z])\s+([’'])\s+([A-Za-z])/g, '$1$2$3')
     .replace(/\bP\s*-\s*ost\b/gi, 'Post')
@@ -13,8 +10,10 @@
     .replace(/\b([B-HJ-Z])\s+([A-Z]{2,})/g, '$1$2')
     .replace(/([a-z]{2,})\s+([b-z])\s+([a-z]{2,})/g, '$1$2$3')
     .replace(/(\w+)-\s*\n\s*(\w+)/g, '$1-$2')
-    .replace(/[ \t]{2,}/g, ' ')
-    .trim();
+    .replace(/[ \t]{2,}/g, ' ');
+  const esc = (value) => cleanText(value).replace(/[&<>"']/g, (char) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[char]);
 
   function time(value) {
     const match = String(value || '').match(/^(\d{1,2}):(\d{2})$/);
