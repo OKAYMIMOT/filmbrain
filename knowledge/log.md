@@ -9,6 +9,13 @@ generated:
 
 # FilmBrain Development Log
 
+## 2026-12-08 - Autonomous Multi-Signal Storyboard Frame Matching
+* **Accomplished**:
+  * Diagnosed three root causes of automatic storyboard frame mismatches: (1) `allFrames` was ordered by shuffled shoot-day instead of true script order, (2) `sliceStoryboardImage` only OCR'd the top-left 45% header and only matched `\d-\d` IDs, and (3) `clip_matcher.js` ignored panel OCR captions and scene characters.
+  * Upgraded `src/clip_matcher.js` into a 4-signal local fusion engine (`fuseSignalMatrix`): multi-prompt Visual CLIP (`sketch` + `location/characters/action`), OCR caption semantic CLIP text-to-text similarity, OCR caption lexical overlap + expanded shot/scene ID extraction (`SC 4A`, `Scene 12-2`, `Shot 3`, `04.01`), and a true script-order monotonic prior (`compareScriptOrder`) fed into `hungarianMax`.
+  * Upgraded `src/main.js` to OCR the full header + footer bands, combine printed text into `caption`, and pass `heading`, `location`, `characters`, and `description` into `matchPanelsWithClip`.
+  * Expanded `src/clip_matcher.test.js` with unit tests for natural script-order sorting, expanded ID extraction, lexical similarity, and noisy-visual multi-signal fusion; all `12` `npm test` suites pass.
+
 ## 2026-12-08 - Verification, Commit & Push (`0e40d8c`)
 * **Accomplished**:
   * Verified all `12` `npm test` suites pass (`script`, `ops`, `more`, `notes`, `risk`, `google`, `production_input`, `ingest`, `clip_matcher`, `schedule_xlsx`, `rop_schedule`, `schedule_html`).

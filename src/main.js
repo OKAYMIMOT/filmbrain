@@ -177,18 +177,20 @@ async function sliceStoryboardImage(filePath) {
   try {
     const { createWorker } = require('tesseract.js');
     worker = await createWorker('eng');
+    const { extractShotIdsFromText } = require('./clip_matcher');
     const out = [];
     for (const p of panels) {
       let shotId = '', caption = '';
       try {
-        const header = p.crop.crop({ x: 0, y: 0, width: Math.min(p.w, Math.max(80, Math.round(p.w * 0.45))), height: Math.min(p.h, Math.max(36, Math.round(p.h * 0.18))) });
+        const header = p.crop.crop({ x: 0, y: 0, width: p.w, height: Math.min(p.h, Math.max(36, Math.round(p.h * 0.18))) });
         const { data: { text: hText } } = await worker.recognize(header.toPNG());
-        const m = String(hText || '').match(/\b(\d{1,3}[A-Z]?[-.\s]\d{1,3}[A-Z]?)\b/i);
-        if (m) shotId = m[1].replace(/[.\s]+/g, '-').toUpperCase();
         const footerY = Math.max(0, Math.round(p.h * 0.72));
         const footer = p.crop.crop({ x: 0, y: footerY, width: p.w, height: Math.max(24, p.h - footerY) });
         const { data: { text: fText } } = await worker.recognize(footer.toPNG());
-        caption = String(fText || '').replace(/\s+/g, ' ').trim();
+        const headerIds = extractShotIdsFromText(hText);
+        const footerIds = extractShotIdsFromText(fText);
+        shotId = headerIds[0] || footerIds[0] || '';
+        caption = `${String(hText || '')} ${String(fText || '')}`.replace(/\s+/g, ' ').trim();
       } catch {}
       out.push({ shotId, caption, dataUrl: p.crop.toDataURL() });
     }
@@ -394,7 +396,13 @@ const loadScenes = () => db.prepare("SELECT s.*,d.kind source_kind,d.name source
           for (const scItem of ev.scenes || []) {
             for (const fr of scItem.frames || []) {
               if (!fr.imageDataUrl && fr.id) {
-                allFrames.push({ number: fr.id, location: scItem.heading || '', description: fr.description || '' });
+                allFrames.push({
+                  number: fr.id,
+                  heading: scItem.heading || '',
+                  location: scItem.location || scItem.heading || '',
+                  characters: scItem.characters || [],
+                  description: fr.description || scItem.body || ''
+                });
               }
             }
           }
