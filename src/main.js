@@ -97,7 +97,23 @@ ipcMain.handle('docs', wrap(() => db.prepare('SELECT id,name,kind,stage,confiden
 ipcMain.handle('clearDocs', wrap(() => { db.exec("DELETE FROM elements; DELETE FROM scenes; DELETE FROM documents; DELETE FROM shoot_days; DELETE FROM settings WHERE key='loose_board_panels';"); return true; }));
 ipcMain.handle('getBoardPanels', wrap(() => {
   const panels = JSON.parse(db.prepare("SELECT value FROM settings WHERE key='loose_board_panels'").get()?.value || '[]');
-  const scenes = db.prepare('SELECT number, location, heading FROM scenes ORDER BY id').all();
+  const { compareScriptOrder } = require('./clip_matcher');
+  const frameMap = new Map();
+  for (const s of db.prepare('SELECT number, location, heading, frames FROM scenes ORDER BY id').all()) {
+    let frs = [];
+    try { frs = JSON.parse(s.frames || '[]'); } catch {}
+    if (frs.length) {
+      for (const f of frs) {
+        const fid = String(f.id || '').trim();
+        if (fid && !frameMap.has(fid.toUpperCase())) {
+          frameMap.set(fid.toUpperCase(), { number: fid, location: f.description || s.location || s.heading || '' });
+        }
+      }
+    } else if (s.number && !frameMap.has(String(s.number).toUpperCase())) {
+      frameMap.set(String(s.number).toUpperCase(), { number: String(s.number), location: s.location || s.heading || '' });
+    }
+  }
+  const scenes = [...frameMap.values()].sort((a, b) => compareScriptOrder(a.number, b.number));
   return { panels, scenes };
 }));
 const ensureMatchMemory = () => db.exec("CREATE TABLE IF NOT EXISTS panel_match_memory(id INTEGER PRIMARY KEY, panel_caption TEXT, visual_summary TEXT, scene_number TEXT, scene_desc TEXT, created DATETIME DEFAULT CURRENT_TIMESTAMP)");
@@ -106,7 +122,7 @@ ipcMain.handle('assignBoardPanel', wrap(({ index, scene }) => {
   const panels = JSON.parse(db.prepare("SELECT value FROM settings WHERE key='loose_board_panels'").get()?.value || '[]');
   if (index < 0 || index >= panels.length) throw Error('Invalid panel index');
   const shotId = scene ? String(scene).trim() : '';
-  panels[index] = { ...panels[index], shotId };
+  panels[index] = { ...panels[index], shotId, matchedId: '' };
   db.prepare("INSERT OR REPLACE INTO settings VALUES('loose_board_panels',?)").run(JSON.stringify(panels));
   if (shotId) {
     const scRow = db.prepare('SELECT number, location, heading FROM scenes WHERE number=? LIMIT 1').get(shotId);
@@ -528,10 +544,16 @@ const loadScenes = () => db.prepare("SELECT s.*,d.kind source_kind,d.name source
         for (const m of llmMatches) {
           const cand = pool[m.panelIndex];
           const key = String(m.scene || '').trim().replace(/[.\s]+/g, '-').toUpperCase();
-          if (cand && m.visualSummary) {
-            cand.visualSummary = m.visualSummary;
+          if (cand) {
             const orig = loosePanels.find(lp => lp && typeof lp === 'object' && lp.dataUrl === cand.dataUrl);
-            if (orig && !orig.visualSummary) { orig.visualSummary = m.visualSummary; updatedSummaries = true; }
+            if (m.visualSummary) {
+              cand.visualSummary = m.visualSummary;
+              if (orig && !orig.visualSummary) { orig.visualSummary = m.visualSummary; updatedSummaries = true; }
+            }
+            if (key && orig && orig.matchedId !== m.scene) {
+              orig.matchedId = m.scene;
+              updatedSummaries = true;
+            }
           }
           if (cand && !cand.used && key && !byId.has(key)) {
             byId.set(key, cand.dataUrl);
