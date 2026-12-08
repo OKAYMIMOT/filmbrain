@@ -93,12 +93,21 @@ ipcMain.handle('getBoardPanels', wrap(() => {
   const scenes = db.prepare('SELECT number, location, heading FROM scenes ORDER BY id').all();
   return { panels, scenes };
 }));
+const ensureMatchMemory = () => db.exec("CREATE TABLE IF NOT EXISTS panel_match_memory(id INTEGER PRIMARY KEY, panel_caption TEXT, visual_summary TEXT, scene_number TEXT, scene_desc TEXT, created DATETIME DEFAULT CURRENT_TIMESTAMP)");
 ipcMain.handle('assignBoardPanel', wrap(({ index, scene }) => {
+  ensureMatchMemory();
   const panels = JSON.parse(db.prepare("SELECT value FROM settings WHERE key='loose_board_panels'").get()?.value || '[]');
   if (index < 0 || index >= panels.length) throw Error('Invalid panel index');
-  panels[index] = { ...panels[index], shotId: scene ? String(scene).trim() : '' };
+  const shotId = scene ? String(scene).trim() : '';
+  panels[index] = { ...panels[index], shotId };
   db.prepare("INSERT OR REPLACE INTO settings VALUES('loose_board_panels',?)").run(JSON.stringify(panels));
-  return { ok: true, index, shotId: panels[index].shotId };
+  if (shotId) {
+    const scRow = db.prepare('SELECT number, location, heading FROM scenes WHERE number=? LIMIT 1').get(shotId);
+    const sceneDesc = scRow ? [scRow.location, scRow.heading].filter(Boolean).join(' - ') : '';
+    db.prepare('INSERT INTO panel_match_memory(panel_caption, visual_summary, scene_number, scene_desc) VALUES(?,?,?,?)')
+      .run(String(panels[index].caption || ''), String(panels[index].visualSummary || ''), shotId, sceneDesc);
+  }
+  return { ok: true, index, shotId };
 }));
 ipcMain.handle('reclassify', wrap((id, kind) => db.prepare("UPDATE documents SET kind=?, confidence=1, reasoning='Set by you.' WHERE id=?").run(kind, id) && true));
 ipcMain.handle('reject', wrap(id => db.prepare("UPDATE documents SET status='rejected' WHERE id=?").run(id) && true));
@@ -437,27 +446,46 @@ const loadScenes = () => db.prepare("SELECT s.*,d.kind source_kind,d.name source
           for (const scItem of ev.scenes || []) {
             for (const fr of scItem.frames || []) {
               if (!fr.imageDataUrl && fr.id) {
+                const bodyText = typeof scItem.body === 'string' && !scItem.body.trim().startsWith('{') ? scItem.body : '';
                 allFrames.push({
                   number: fr.id,
                   heading: scItem.heading || '',
+                  int_ext: scItem.int_ext || '',
                   location: scItem.location || scItem.heading || '',
-                  characters: scItem.characters || [],
-                  description: fr.description || scItem.body || ''
+                  tod: scItem.tod || '',
+                  characters: Array.isArray(scItem.characters) ? scItem.characters : [],
+                  frameNotes: fr.frame || '',
+                  requirements: Array.isArray(fr.requirements) && fr.requirements.length ? fr.requirements : (Array.isArray(scItem.requirements) ? scItem.requirements : []),
+                  description: fr.description || bodyText || ''
                 });
               }
             }
           }
         }
       }
-      const llmMatches = await require('./local_llm').matchPanelsWithLlm(app.getPath('userData'), pool, allFrames, { geminiApiKey: geminiKey() });
+      ensureMatchMemory();
+      const memoryExamples = db.prepare('SELECT panel_caption, visual_summary, scene_number, scene_desc FROM panel_match_memory ORDER BY id DESC LIMIT 12').all();
+      const llmMatches = await require('./local_llm').matchPanelsWithLlm(app.getPath('userData'), pool, allFrames, {
+        geminiApiKey: geminiKey(),
+        memoryExamples
+      });
       if (Array.isArray(llmMatches)) {
+        let updatedSummaries = false;
         for (const m of llmMatches) {
           const cand = pool[m.panelIndex];
           const key = String(m.scene || '').trim().replace(/[.\s]+/g, '-').toUpperCase();
+          if (cand && m.visualSummary) {
+            cand.visualSummary = m.visualSummary;
+            const orig = loosePanels.find(lp => lp && typeof lp === 'object' && lp.dataUrl === cand.dataUrl);
+            if (orig && !orig.visualSummary) { orig.visualSummary = m.visualSummary; updatedSummaries = true; }
+          }
           if (cand && !cand.used && key && !byId.has(key)) {
             byId.set(key, cand.dataUrl);
             cand.used = true;
           }
+        }
+        if (updatedSummaries) {
+          db.prepare("INSERT OR REPLACE INTO settings VALUES('loose_board_panels',?)").run(JSON.stringify(loosePanels));
         }
       }
     }

@@ -229,7 +229,16 @@ function fuseSignalMatrix({
   } = weights;
 
   const sceneTexts = uniqueScenes.map(s =>
-    [s.location, s.description, s.heading, ...(Array.isArray(s.characters) ? s.characters : [])]
+    [
+      s.int_ext,
+      s.location,
+      s.tod,
+      s.frameNotes,
+      s.description,
+      s.heading,
+      ...(Array.isArray(s.characters) ? s.characters : []),
+      ...(Array.isArray(s.requirements) ? s.requirements : [])
+    ]
       .filter(Boolean)
       .join(' ')
   );
@@ -316,15 +325,16 @@ async function matchPanelsWithClip(userDataPath, panels, scenes, options = {}) {
   if (!uniqueScenes.length) return null;
   uniqueScenes.sort((a, b) => compareScriptOrder(a.number, b.number));
 
-  // Multi-prompt scene embeddings: visual sketch prompt + concrete location/character/action prompt
+  // Multi-prompt scene embeddings: visual sketch prompt + concrete location/framing/character/props prompt
   const sketchPrompts = uniqueScenes.map(s => {
-    const desc = [s.description, s.location, s.heading].filter(Boolean).join(' - ').replace(/\s+/g, ' ').trim();
+    const desc = [s.frameNotes, s.description, s.location, s.heading].filter(Boolean).join(' - ').replace(/\s+/g, ' ').trim();
     return `storyboard drawing of ${desc.slice(0, 160)}`;
   });
   const contextPrompts = uniqueScenes.map(s => {
     const chars = Array.isArray(s.characters) && s.characters.length ? s.characters.join(', ') + ' in ' : '';
-    const desc = [s.location, s.description || s.heading].filter(Boolean).join(', ').replace(/\s+/g, ' ').trim();
-    return `${chars}${desc}`.slice(0, 160) || 'film scene';
+    const reqs = Array.isArray(s.requirements) && s.requirements.length ? ' with ' + s.requirements.slice(0, 4).join(', ') : '';
+    const desc = [s.int_ext, s.location, s.tod, s.frameNotes, s.description || s.heading].filter(Boolean).join(', ').replace(/\s+/g, ' ').trim();
+    return `${chars}${desc}${reqs}`.slice(0, 160) || 'film scene';
   });
 
   const [sketchVecs, contextVecs] = await Promise.all([

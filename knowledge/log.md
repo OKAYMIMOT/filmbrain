@@ -9,6 +9,13 @@ generated:
 
 # FilmBrain Development Log
 
+## 2026-12-08 - Full Schedule Context, Two-Pass Describe-Align-Verify & Correction Memory
+* **Accomplished**:
+  * **Upgrade 1 (Full Shooting Schedule Context)**: Fixed `src/main.js` so `allFrames` passes `int_ext`, `location`, `tod`, `characters`, `frameNotes` (`fr.frame`), `requirements` (props/gear), and clean `description` (never raw JSON `scItem.body`) to both Gemini Vision and local CLIP fusion (`src/clip_matcher.js`).
+  * **Upgrade 2 (Two-Pass Describe → Align → Self-Verify)**: Upgraded `src/vision_matcher.js` so Pass 1 inspects focused batches of `8` panels (extracting `visibleId`, `shotType`, `intExt`, `setting`, `subjectsAndProps`, `action`, `visibleText`) and Pass 2 performs global alignment against all shooting-schedule fields plus an explicit contradiction self-audit.
+  * **Upgrade 3 (SQLite Correction Memory)**: Added `panel_match_memory` in `src/main.js` so user frame locks in Review Frames are stored with their visual summary and automatically injected as few-shot training examples into future Gemini Vision runs.
+  * Expanded `src/vision_matcher.test.js` to verify Pass 1/Pass 2 batching, full schedule field injection, and few-shot memory; all `14` `npm test` suites pass.
+
 ## 2026-12-08 - 2-Tier Storyboard Matching: PDF Coordinate Extraction + Gemini 2.5 Flash Holistic Vision
 * **Accomplished**:
   * Built **Tier 1 (`src/pdf_storyboard.js`)**: Uses `pdfjs-dist` + a pure-JS PNG encoder to extract embedded storyboard panel images from PDF files paired directly with their exact adjacent `(x, y)` PDF vector text labels & captions (`pairImagesWithText`), wired into `approve` in `src/main.js`.
