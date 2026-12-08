@@ -114,6 +114,97 @@ function normSceneId(val) {
   return String(val ?? '').trim().toUpperCase();
 }
 
+function parseTimeToMinutes(raw) {
+  const s = String(raw || '').trim();
+  const m = s.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i);
+  if (!m) return null;
+  let h = parseInt(m[1], 10);
+  const min = m[2] ? parseInt(m[2], 10) : 0;
+  const ap = m[3] ? m[3].toLowerCase() : '';
+  if (min < 0 || min > 59 || h < 0 || h > 23) return null;
+  if (ap === 'pm' && h < 12) h += 12;
+  if (ap === 'am' && h === 12) h = 0;
+  return h * 60 + min;
+}
+
+function formatHHMM(totalMinutes) {
+  const wrapped = ((totalMinutes % 1440) + 1440) % 1440;
+  const h = Math.floor(wrapped / 60);
+  const m = wrapped % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+function shiftTimeString(raw, deltaMin) {
+  if (!raw || !deltaMin) return raw;
+  const parsed = parseTimeToMinutes(raw);
+  if (parsed == null) return raw;
+  return formatHHMM(parsed + deltaMin);
+}
+
+function shiftDayCrewCall(d, rawTime) {
+  const newMin = parseTimeToMinutes(rawTime);
+  const formatted = newMin != null ? formatHHMM(newMin) : String(rawTime).trim();
+  const crewEv = Array.isArray(d.events) ? d.events.find(e => e.kind === 'General Crew Call') : null;
+  const oldMin = parseTimeToMinutes(crewEv?.start || d.call || d.crewCall || d.timing?.call);
+  const delta = (newMin != null && oldMin != null) ? (newMin - oldMin) : 0;
+
+  d.call = formatted;
+  d.crewCall = formatted;
+  if (d.timing && typeof d.timing === 'object') {
+    d.timing.call = formatted;
+    if (delta && Array.isArray(d.timing.slots)) {
+      for (const sl of d.timing.slots) {
+        if (sl.start) sl.start = shiftTimeString(sl.start, delta);
+        if (sl.end) sl.end = shiftTimeString(sl.end, delta);
+      }
+    }
+  }
+  if (Array.isArray(d.events)) {
+    for (const ev of d.events) {
+      if (delta) {
+        if (ev.start) ev.start = shiftTimeString(ev.start, delta);
+        if (ev.end) ev.end = shiftTimeString(ev.end, delta);
+        if (Array.isArray(ev.scenes)) {
+          for (const sc of ev.scenes) {
+            if (sc.start) sc.start = shiftTimeString(sc.start, delta);
+            if (sc.end) sc.end = shiftTimeString(sc.end, delta);
+          }
+        }
+      } else if (ev.kind === 'General Crew Call') {
+        ev.start = formatted;
+        ev.end = formatted;
+      }
+    }
+  }
+  return formatted;
+}
+
+function parseCrewCallInstruction(instruction) {
+  const text = String(instruction || '').trim();
+  // Matches:
+  // "change day 2 call time to 8am"
+  // "set day 2 crew call to 8:30 AM"
+  // "move call time on day 2 to 08:00"
+  // "day 2 crew call 8am"
+  // "set crew call to 7:30 am"
+  const m1 = text.match(/^(?:change|set|move|update|make)?\s*(?:the\s+)?day\s*(\d+)\s+(?:general\s+)?(?:crew\s+)?call(?:\s+time)?\s*(?:to|at|=)?\s*(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)$/i);
+  if (m1) {
+    const mins = parseTimeToMinutes(m1[2]);
+    if (mins != null) return { day: Number(m1[1]), time: formatHHMM(mins), display: m1[2].trim() };
+  }
+  const m2 = text.match(/^(?:change|set|move|update|make)\s+(?:the\s+)?(?:general\s+)?(?:crew\s+)?call(?:\s+time)?\s+(?:on|for)\s+day\s*(\d+)\s+(?:to|at)\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)$/i);
+  if (m2) {
+    const mins = parseTimeToMinutes(m2[2]);
+    if (mins != null) return { day: Number(m2[1]), time: formatHHMM(mins), display: m2[2].trim() };
+  }
+  const m3 = text.match(/^(?:change|set|move|update|make)\s+(?:the\s+)?(?:all\s+)?(?:general\s+)?(?:crew\s+)?call(?:\s+time)?\s+(?:to|at)\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)$/i);
+  if (m3) {
+    const mins = parseTimeToMinutes(m3[1]);
+    if (mins != null) return { day: null, time: formatHHMM(mins), display: m3[1].trim() };
+  }
+  return null;
+}
+
 function applyScheduleEdits(daysInput, infoInput = {}, actions = []) {
   const days = cloneDays(daysInput);
   const info = { ...(infoInput || {}) };
@@ -124,21 +215,20 @@ function applyScheduleEdits(daysInput, infoInput = {}, actions = []) {
     const type = String(act.type || '').trim();
 
     if (type === 'set_crew_call' && act.time) {
-      const time = String(act.time).trim();
+      const rawTime = String(act.time).trim();
       if (act.day != null) {
         const d = days.find(x => Number(x.number) === Number(act.day));
         if (d) {
-          d.call = time;
-          if (d.timing && typeof d.timing === 'object') d.timing.call = time;
-          applied.push(`Set Day ${d.number} crew call to ${time}`);
+          const formatted = shiftDayCrewCall(d, rawTime);
+          applied.push(`Set Day ${d.number} crew call to ${formatted}`);
         }
       } else {
-        info.call = time;
+        const mins = parseTimeToMinutes(rawTime);
+        info.call = mins != null ? formatHHMM(mins) : rawTime;
         for (const d of days) {
-          d.call = time;
-          if (d.timing && typeof d.timing === 'object') d.timing.call = time;
+          shiftDayCrewCall(d, rawTime);
         }
-        applied.push(`Set crew call to ${time}`);
+        applied.push(`Set crew call to ${info.call}`);
       }
     } else if (type === 'set_project_title' && act.title) {
       info.title = String(act.title).trim();
@@ -305,6 +395,15 @@ async function getSession(userDataPath) {
 }
 
 async function interpretScheduleInstruction(userDataPath, instruction, days, info) {
+  const callCmd = parseCrewCallInstruction(instruction);
+  if (callCmd) {
+    return {
+      summary: callCmd.day != null
+        ? `Set Day ${callCmd.day} crew call to ${callCmd.time}`
+        : `Set crew call to ${callCmd.time}`,
+      actions: [{ type: 'set_crew_call', ...(callCmd.day != null ? { day: callCmd.day } : {}), time: callCmd.time }]
+    };
+  }
   const swapMatch = String(instruction || '').trim().match(/^(?:switch|swap)\s+(?:scenes?\s+)?([a-z0-9-]+)\s+(?:and|with|&)\s+(?:scenes?\s+)?([a-z0-9-]+)$/i);
   if (swapMatch) {
     return {
@@ -463,6 +562,9 @@ module.exports = {
   downloadDefaultModel,
   applyScheduleEdits,
   interpretScheduleInstruction,
+  parseCrewCallInstruction,
+  parseTimeToMinutes,
+  formatHHMM,
   matchPanelsWithLlm,
   extractJsonObject
 };
