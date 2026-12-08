@@ -6,7 +6,15 @@
   const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
   })[char]);
-  const cleanText = (value) => String(value ?? '').replace(/\bP\s*-\s*ost\b/gi, 'Post').replace(/\bP\s+ost-game\b/gi, 'Post-game').replace(/\bP\s+ost\b/gi, 'Post').replace(/(\w+)-\s*\n\s*(\w+)/g, '$1-$2').replace(/\s{2,}/g, ' ').trim();
+  const cleanText = (value) => String(value ?? '')
+    .replace(/([A-Za-z])\s+([’'])\s+([A-Za-z])/g, '$1$2$3')
+    .replace(/\bP\s*-\s*ost\b/gi, 'Post')
+    .replace(/\b([B-HJ-Z])\s+([a-z]{2,})/g, '$1$2')
+    .replace(/\b([B-HJ-Z])\s+([A-Z]{2,})/g, '$1$2')
+    .replace(/([a-z]{2,})\s+([b-z])\s+([a-z]{2,})/g, '$1$2$3')
+    .replace(/(\w+)-\s*\n\s*(\w+)/g, '$1-$2')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
 
   function time(value) {
     const match = String(value || '').match(/^(\d{1,2}):(\d{2})$/);
@@ -100,7 +108,7 @@
 
   function renderScheduleHtml(days, info = {}, artwork = new Map()) {
     if (!Array.isArray(days) || !days.length) throw new Error('Build a schedule before exporting HTML.');
-    const title = esc(info.title || 'FilmBrain Shooting Schedule');
+    const title = esc(cleanText(info.title || 'Shooting Schedule'));
     const pages = days.map((day) => {
       const location = esc((day.locations || []).join(' · ') || 'LOCATION TBD');
       const warnings = day.warnings?.length || 0;
@@ -163,7 +171,7 @@
       </style></head><body>${pages}</body></html>`;
   }
 
-  function renderSchedulePageImagesHtml(images, title = 'FilmBrain Shooting Schedule') {
+  function renderSchedulePageImagesHtml(images, title = 'Shooting Schedule') {
     if (!Array.isArray(images) || !images.length) throw new Error('Export schedule pages from Figma first.');
     const sources = images.map(safeImage);
     if (sources.some(source => !source)) throw new Error('Figma schedule pages must be embedded PNG, JPEG, or WebP images.');

@@ -1,4 +1,5 @@
 // Parse storyboard/shot-board exports into AD-ready scene records without a screenplay.
+const { cleanPdfSpacing } = require('./text_clean');
 const DAY = /^DAY\s+(ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN|\d+)\b/i;
 const ORD = {ONE:1,TWO:2,THREE:3,FOUR:4,FIVE:5,SIX:6,SEVEN:7,EIGHT:8,NINE:9,TEN:10};
 const ID = /^\s*(\d{1,3}[A-Z]?(?:[-.]\d{1,3}[A-Z]?)?)\s*(.*)$/i;
@@ -10,9 +11,10 @@ function normalizeShotId(value) {
   return match?`${match[1]}-${match[2]}`.toUpperCase():'';
 }
 function splitRecords(value) {
+  const cleaned = cleanPdfSpacing(value);
   const rows=[];let row='',quoted=false;
-  for(let i=0;i<String(value||'').length;i++){
-    const char=value[i];
+  for(let i=0;i<cleaned.length;i++){
+    const char=cleaned[i];
     if(char==='"'){if(quoted&&value[i+1]==='"'){row+='"';i++;continue}quoted=!quoted;}
     if((char==='\n'||char==='\r')&&!quoted){if(char==='\r'&&value[i+1]==='\n')i++;if(row.trim())rows.push(row);row='';continue}
     row+=char;

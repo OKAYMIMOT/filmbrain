@@ -2,6 +2,7 @@
 // Column B is deliberately reserved for storyboard artwork.
 const XLSX=require('xlsx');
 const JSZip=require('jszip');
+const {cleanPdfSpacing}=require('./text_clean');
 const z=n=>String(n).padStart(2,'0');
 const hm=t=>{const m=String(t||'').match(/^(\d{1,2}):(\d{2})$/);if(!m||+m[1]>23||+m[2]>59)return'TBD';const h=+m[1];return`${h%12||12}:${m[2]}${h>=12?'P':'A'}`};
 const range=(start,end)=>{const a=hm(start),b=hm(end);return a==='TBD'&&b==='TBD'?'TBD':`${a}–${b}`};
@@ -56,9 +57,9 @@ function imageData(value){
 }
 function makeDay(day,info,total){
   const rows=[],styleRows=[],merges=[],images=[];
-  const add=(v,styles,merge)=>{rows.push([...v]);styleRows.push([...styles]);if(merge)merges.push(...(Array.isArray(merge)?merge:[merge]));return rows.length};
+  const add=(v,styles,merge)=>{rows.push(v.map(x=>typeof x==='string'?cleanPdfSpacing(x):x));styleRows.push([...styles]);if(merge)merges.push(...(Array.isArray(merge)?merge:[merge]));return rows.length};
   const locations=day.locations||[];
-  add(['DAY:',dayName(day.date),info.title||'FILMBRAIN SHOOT SCHEDULE','','',locations[0]||''],[2,2,3,3,2,2],['C1:E1']);
+  add(['DAY:',dayName(day.date),info.title||'SHOOT SCHEDULE','','',locations[0]||''],[2,2,3,3,2,2],['C1:E1']);
   add(['DATE:',dateLabel(day.date),'','','',locations[1]||info.address||''],[2,2,3,3,2,2]);
   add(['DAY:',`${day.number} of ${total}`,'','','',locations[2]||info.hospital||''],[2,2,3,3,2,2]);
   styleRows[0].height=18;styleRows[1].height=18;styleRows[2].height=18;
@@ -118,7 +119,7 @@ function makeDay(day,info,total){
     if(e.kind==='Lunch')add(['','','','',e.start===e.end?hm(e.start):range(e.start,e.end),e.kind],[20,20,20,20,18,19]);
     else if(['Camera Wrap','Crew Out'].includes(e.kind))add(['','','','',e.start===e.end?hm(e.start):range(e.start,e.end),e.kind],[0,0,0,0,7,12]);
   }
-  const footer=rows.length+1;add([`${info.adName?`${info.adName} 1st AD${info.adPhone?`  ${info.adPhone}`:''}`:'FILMBRAIN · SCHEDULE DRAFT'} · ${timingStatus(day)}`,'','','',`Page ${day.number}`,info.generatedAt||new Date().toLocaleString('en-US')],[2,2,1,1,2,2],[`A${footer}:D${footer}`]);
+  const footer=rows.length+1;add([info.adName?`${info.adName} 1st AD${info.adPhone?`  ${info.adPhone}`:''}`:'','','','',`Page ${day.number}`,''],[2,2,1,1,2,2],[`A${footer}:D${footer}`]);
   const sheet=XLSX.utils.aoa_to_sheet(rows);
   sheet['!merges']=merges.map(range=>{const m=range.match(/([A-Z]+)(\d+):([A-Z]+)(\d+)/);return {s:{c:XLSX.utils.decode_col(m[1]),r:+m[2]-1},e:{c:XLSX.utils.decode_col(m[3]),r:+m[4]-1}}});
   sheet['!cols']=[{wch:10.11},{wch:36.56},{wch:50.67},{wch:21.44},{wch:14.33},{wch:63.78}];
@@ -135,7 +136,7 @@ function drawingXml(images){
 }
 async function buildScheduleWorkbook(days,info={}){
   if(!days?.length)throw new Error('Build a schedule before exporting the styled workbook.');
-  const wb=XLSX.utils.book_new();wb.Props={Title:info.title||'FilmBrain Shooting Schedule',Subject:'Production shooting schedule',Creator:'FilmBrain'};
+  const wb=XLSX.utils.book_new();wb.Props={Title:info.title||'Shooting Schedule',Subject:'Production shooting schedule',Creator:''};
   const styles={},imagesBySheet={};
   for(const day of days){const {sheet,cellStyles,images}=makeDay(day,info,days.length),name=`Day ${day.number}`.slice(0,31);XLSX.utils.book_append_sheet(wb,sheet,name);styles[name]=cellStyles;imagesBySheet[name]=images}
   const buffer=XLSX.write(wb,{bookType:'xlsx',type:'buffer',cellStyles:true});

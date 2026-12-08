@@ -1,4 +1,4 @@
-const http=require('http'),crypto=require('crypto');
+const http=require('http'),crypto=require('crypto'),{cleanPdfSpacing}=require('./text_clean');
 const SCOPES=['https://www.googleapis.com/auth/drive.file'];
 const b64url=b=>Buffer.from(b).toString('base64').replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_');
 function authUrl(clientId,redirectUri,state,verifier){const challenge=b64url(crypto.createHash('sha256').update(verifier).digest()),u=new URL('https://accounts.google.com/o/oauth2/v2/auth');Object.entries({client_id:clientId,redirect_uri:redirectUri,response_type:'code',scope:SCOPES.join(' '),access_type:'offline',prompt:'consent',state,code_challenge:challenge,code_challenge_method:'S256'}).forEach(([k,v])=>u.searchParams.set(k,v));return u.toString();}
@@ -31,9 +31,9 @@ async function uploadDriveImage(auth,clientId,dataUrl,name,clientSecret=''){
   return `https://lh3.googleusercontent.com/d/${id}`;
 }
 function makeRows(day,info,total){
-  const rows=[],styles=[],heights=[],merges=[],rich=[],images=[];const add=(v,k,h)=>{rows.push(v);styles.push(k);heights.push(h);return rows.length-1};
+  const rows=[],styles=[],heights=[],merges=[],rich=[],images=[];const add=(v,k,h)=>{rows.push(v.map(x=>typeof x==='string'?cleanPdfSpacing(x):x));styles.push(k);heights.push(h);return rows.length-1};
   const weekday=day.date?new Date(`${day.date}T12:00:00`).toLocaleDateString('en-US',{weekday:'long'}):'',date=day.date?new Date(`${day.date}T12:00:00`).toLocaleDateString('en-US'):'';
-  const locations=day.locations||[];const metaRow=add(['DAY:',weekday,info.title||'FILMBRAIN SHOOT SCHEDULE','','',locations[0]||''],'meta',20);merges.push([metaRow,2,5]);
+  const locations=day.locations||[];const metaRow=add(['DAY:',weekday,info.title||'SHOOT SCHEDULE','','',locations[0]||''],'meta',20);merges.push([metaRow,2,5]);
   add(['DATE:',date,'','','',locations[1]||info.address||''],'meta',20);add(['DAY:',`${day.number} of ${total}`,'','','',locations[2]||info.hospital||''],'meta',20);add(['FRAMES','','SCENE DESCRIPTION','CAST','TIMES','SCENE REQUIREMENTS'],'header',26);
   const calls=['Production Call','Breakfast RTS','General Crew Call'].map(k=>(day.events||[]).find(e=>e.kind===k)).filter(Boolean);for(const e of calls)add(['','','','',hm(e.start),e.kind],'call',17);
   const events=day.events||[];
@@ -52,7 +52,7 @@ function makeRows(day,info,total){
     if(e.kind==='Company Move'){const ri=add([`COMPANY MOVE · ${e.location||''}`,'','','',timeRange(e),'Move to next setup'],'move',20);merges.push([ri,0,4]);continue;}
     if(['Lunch','Camera Wrap','Crew Out'].includes(e.kind))add(['','','','',e.start===e.end?hm(e.start):timeRange(e),e.kind],'call',20);
   }
-  add([`${info.adName?`${info.adName} 1st AD${info.adPhone?`  ${info.adPhone}`:''}`:'FILMBRAIN · SCHEDULE DRAFT'} · ${timingStatus(day)}`,'','','',`Page ${day.number}`,info.generatedAt||new Date().toLocaleString('en-US')],'footer',26);
+  add([info.adName?`${info.adName} 1st AD${info.adPhone?`  ${info.adPhone}`:''}`:'','','','',`Page ${day.number}`,''],'footer',26);
   return{rows,styles,heights,merges,rich,images};
 }
 const border={top:{style:'SOLID',color:BLACK},bottom:{style:'SOLID',color:BLACK},left:{style:'SOLID',color:BLACK},right:{style:'SOLID',color:BLACK}};
@@ -76,7 +76,7 @@ function formatFor(kind,col){
 }
 async function writeSchedule(auth,clientId,sheetId,days,info={},clientSecret=''){
   if(!days?.length)throw new Error('Build a schedule before saving it to Google Sheets.');
-  if(!sheetId){const c=await sheetsRequest(auth,clientId,'https://sheets.googleapis.com/v4/spreadsheets',{method:'POST',body:JSON.stringify({properties:{title:info.title?`${info.title} · FilmBrain Schedule`:'FilmBrain Shoot Schedule'},sheets:days.map((d,i)=>({properties:{sheetId:1001+i,title:`Day ${d.number}`}}))})},clientSecret);sheetId=c.data.spreadsheetId;auth=c.auth;}
+  if(!sheetId){const c=await sheetsRequest(auth,clientId,'https://sheets.googleapis.com/v4/spreadsheets',{method:'POST',body:JSON.stringify({properties:{title:info.title||'Shoot Schedule'},sheets:days.map((d,i)=>({properties:{sheetId:1001+i,title:`Day ${d.number}`}}))})},clientSecret);sheetId=c.data.spreadsheetId;auth=c.auth;}
   let meta=await sheetsRequest(auth,clientId,`https://sheets.googleapis.com/v4/spreadsheets/${sheetId}?fields=sheets.properties(sheetId,title)`,{},clientSecret);auth=meta.auth;let sheets=meta.data.sheets||[];const requests=[];
   const imageCache=new Map();
   for(let i=0;i<days.length;i++){const title=`Day ${days[i].number}`;let sh=sheets.find(s=>s.properties.title===title);if(!sh&&i===0&&sheets.length){sh=sheets[0];requests.push({updateSheetProperties:{properties:{sheetId:sh.properties.sheetId,title},fields:'title'}});sh.properties.title=title;}if(!sh){const id=2001+i;requests.push({addSheet:{properties:{sheetId:id,title}}});sh={properties:{sheetId:id,title}};sheets.push(sh);}const gid=sh.properties.sheetId,{rows,styles,heights,merges,rich,images}=makeRows(days[i],info,days.length),runs=new Map(rich.map(x=>[`${x.row}:${x.col}`,x.runs]));
