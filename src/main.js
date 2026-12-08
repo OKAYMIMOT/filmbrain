@@ -114,7 +114,10 @@ ipcMain.handle('getBoardPanels', wrap(() => {
     }
   }
   const scenes = [...frameMap.values()].sort((a, b) => compareScriptOrder(a.number, b.number));
-  return { panels, scenes };
+  const sortedPanels = panels
+    .map((p, origIndex) => ({ ...p, origIndex }))
+    .sort((a, b) => compareScriptOrder(a.matchedId || a.shotId || 'ZZZ', b.matchedId || b.shotId || 'ZZZ'));
+  return { panels: sortedPanels, scenes };
 }));
 const ensureMatchMemory = () => db.exec("CREATE TABLE IF NOT EXISTS panel_match_memory(id INTEGER PRIMARY KEY, panel_caption TEXT, visual_summary TEXT, scene_number TEXT, scene_desc TEXT, created DATETIME DEFAULT CURRENT_TIMESTAMP)");
 ipcMain.handle('assignBoardPanel', wrap(({ index, scene }) => {
@@ -500,12 +503,25 @@ const loadScenes = () => db.prepare("SELECT s.*,d.kind source_kind,d.name source
   const loosePanels = JSON.parse(db.prepare("SELECT value FROM settings WHERE key='loose_board_panels'").get()?.value || '[]');
   if (loosePanels.length) {
     const words = s => new Set(String(s || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(w => w.length > 2));
+    // Collect all valid frame IDs in this shooting schedule so garbled OCR IDs (e.g. "4C-2") aren't trapped in byId
+    const scheduleFrameIds = new Set();
+    for (const d of r.days || []) {
+      for (const ev of d.events || []) {
+        if (ev.kind !== 'SHOOT') continue;
+        for (const scItem of ev.scenes || []) {
+          for (const fr of scItem.frames || []) {
+            const k = String(fr.id || '').trim().replace(/[.\s]+/g, '-').toUpperCase();
+            if (k) scheduleFrameIds.add(k);
+          }
+        }
+      }
+    }
     const byId = new Map();
     const pool = [];
     for (const p of loosePanels) {
       const item = typeof p === 'string' ? { shotId: '', caption: '', dataUrl: p } : p;
       const normId = String(item.shotId || '').trim().replace(/[.\s]+/g, '-').toUpperCase();
-      if (normId && !byId.has(normId)) byId.set(normId, item.dataUrl);
+      if (normId && scheduleFrameIds.has(normId) && !byId.has(normId)) byId.set(normId, item.dataUrl);
       else if (item.dataUrl) pool.push({ ...item, used: false, words: words(item.caption) });
     }
     if (pool.length) {
