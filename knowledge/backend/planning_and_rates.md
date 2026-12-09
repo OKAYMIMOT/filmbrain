@@ -33,3 +33,6 @@ generated:
 * `src/compliance.js`: Keyword rules raising a permit, safety, and paperwork checklist (drafts for human verification, not legal advice).
 * `src/shotlist.js`: Starter coverage generator (master, singles, over-the-shoulder, prop inserts).
 * `src/revisions.js`: Scene diff between script versions, affected shoot days, and revision color (IPC handler exists; UI not yet built).
+* `src/local_llm.js`: Deterministic natural-language command parser (`parseCrewCallInstruction()`, `shiftDayCrewCall()`) supporting per-day crew call changes and full day timeline shifting (`Production Call`, `Breakfast RTS`, `General Crew Call`, `SHOOT`, `Lunch`, `Camera Wrap`, `Crew Out`, and `timing.slots`) without affecting other days.
+* `src/text_clean.js`: PDF split-word kerning cleanup (`cleanPdfSpacing`), applied inside `esc()` in `figma-plugin/schedule_html.js` so all HTML/PDF export fields heal split words.
+* `figma-plugin/schedule_html.js`: Standalone HTML/PDF schedule exporter with per-day `@media print` page breaks and clean exports (no FilmBrain or timestamp watermarks).

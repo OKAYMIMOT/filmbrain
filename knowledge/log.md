@@ -9,6 +9,11 @@ generated:
 
 # FilmBrain Development Log
 
+## 2026-12-09 - OKF `/update` Audit
+* **Accomplished**:
+  * Audited `knowledge/` against recent commits (`cb7b2df`..`0690c63`).
+  * Updated [planning_and_rates.md](/backend/planning_and_rates.md) to document `src/local_llm.js` (per-day crew call shifting), `src/text_clean.js` (PDF split-word kerning cleanup), and `figma-plugin/schedule_html.js` (per-day print page breaks and clean exports).
+
 ## 2026-12-08 - Project Title Placeholder Fix (`9a1e0d0`)
 * **Accomplished**:
   * Changed `#title` input in `renderer/index.html` from `value="Untitled"` to `value="" placeholder="Untitled"` so users can type a project title immediately without clearing prefilled text.
