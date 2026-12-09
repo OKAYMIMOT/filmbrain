@@ -9,6 +9,11 @@ generated:
 
 # FilmBrain Development Log
 
+## 2026-12-08 - Project Title Placeholder Fix (`9a1e0d0`)
+* **Accomplished**:
+  * Changed `#title` input in `renderer/index.html` from `value="Untitled"` to `value="" placeholder="Untitled"` so users can type a project title immediately without clearing prefilled text.
+  * Verified all `15` `npm test` suites pass; committed (`9a1e0d0`) and pushed to `origin/main`.
+
 ## 2026-12-08 - Per-Day Crew Call Shifting, Page Breaks, PDF Kerning Cleanup & Watermark Removal (`cb7b2df`..`7b576e4`)
 * **Accomplished**:
   * **Per-Day Crew Call AI Direction (`cb7b2df`)**: Added deterministic `parseCrewCallInstruction()` and `shiftDayCrewCall()` in `src/local_llm.js` so commands like `"change day 2 call time to 8am"` shift that day's full timeline (`Production Call`, `Breakfast RTS`, `General Crew Call`, `SHOOT`, `Lunch`, `Camera Wrap`, `Crew Out`, and `timing.slots`) without touching other days, displayed live in `renderer/index.html`.
