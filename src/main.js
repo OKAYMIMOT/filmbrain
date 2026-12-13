@@ -3,6 +3,7 @@ const open = require('./db'), ai = require('./ai'), rules = require('./rules'), 
 const google = require('./google');
 const { parseStoryboard, isStoryboard, namedImageShot, attachWorkbookImages } = require('./production_input');
 const { scenesFromSchedule, buildDaysFromSchedule } = require('./schedule_import');
+const { loadBoardPanels, saveBoardPanels, loadUndoStack, saveUndoStack } = require('./board_store');
 const hybrid = { classify: async (k, n, t) => { const r = rules.classify(n, t); if (!k || r.confidence >= 0.8) return r; try { return await ai.classify(k, n, t); } catch { return r; } } };
 let db; const key = () => {
   if (process.env.ANTHROPIC_API_KEY) return process.env.ANTHROPIC_API_KEY;
@@ -21,6 +22,20 @@ const geminiKey = () => {
     }
   } catch {}
   const v = db.prepare("SELECT value FROM settings WHERE key='gemini_api_key'").get()?.value;
+  if (!v) return undefined;
+  if (v.startsWith('enc:') && safeStorage.isEncryptionAvailable()) return safeStorage.decryptString(Buffer.from(v.slice(4), 'base64'));
+  return v;
+};
+const googleMapsKey = () => {
+  if (process.env.GOOGLE_MAPS_API_KEY) return process.env.GOOGLE_MAPS_API_KEY;
+  try {
+    const envPath = path.join(__dirname, '..', '.env.local');
+    if (fs.existsSync(envPath)) {
+      const m = fs.readFileSync(envPath, 'utf8').match(/^\s*GOOGLE_MAPS_API_KEY\s*=\s*(.+)\s*$/m);
+      if (m && m[1]) return m[1].trim().replace(/^['"]|['"]$/g, '');
+    }
+  } catch {}
+  const v = db.prepare("SELECT value FROM settings WHERE key='google_maps_api_key'").get()?.value;
   if (!v) return undefined;
   if (v.startsWith('enc:') && safeStorage.isEncryptionAvailable()) return safeStorage.decryptString(Buffer.from(v.slice(4), 'base64'));
   return v;
@@ -56,6 +71,86 @@ ipcMain.handle('setGeminiKey', wrap(k => {
   return { configured: true };
 }));
 ipcMain.handle('geminiKeyStatus', wrap(() => ({ configured: !!geminiKey() })));
+ipcMain.handle('setGoogleMapsKey', wrap(k => {
+  const cleaned = String(k || '').trim();
+  if (!cleaned) {
+    db.prepare("DELETE FROM settings WHERE key='google_maps_api_key'").run();
+    return { configured: !!process.env.GOOGLE_MAPS_API_KEY };
+  }
+  const val = safeStorage.isEncryptionAvailable() ? 'enc:' + safeStorage.encryptString(cleaned).toString('base64') : cleaned;
+  db.prepare("INSERT OR REPLACE INTO settings VALUES('google_maps_api_key',?)").run(val);
+  return { configured: true };
+}));
+ipcMain.handle('googleMapsKeyStatus', wrap(() => ({ configured: !!googleMapsKey() })));
+ipcMain.handle('getShotOrder', wrap(() => {
+  const { normalizeShotOrder } = require('./shot_order');
+  return { shotOrder: normalizeShotOrder(setting('shot_order', 'wide-to-tight')) };
+}));
+async function classifyUnlabeledFramesInDays(days) {
+  const apiKey = geminiKey();
+  if (!apiKey || !Array.isArray(days) || !days.length) return false;
+  const { classifyShotSize } = require('./shot_order');
+  const { classifyFrameShotSizesWithGemini } = require('./vision_matcher');
+  const targets = [];
+  for (const d of days) {
+    for (const ev of d.events || []) {
+      if (ev.kind !== 'SHOOT') continue;
+      for (const sc of ev.scenes || []) {
+        for (const fr of sc.frames || []) {
+          if (!fr || !fr.imageDataUrl) continue;
+          if (typeof fr.shotSizeRank === 'number' || fr.shotType) continue;
+          const textInfo = classifyShotSize([fr.frame, fr.description, fr.caption].filter(Boolean).join(' '));
+          if (textInfo) {
+            fr.shotSizeRank = textInfo.rank;
+            fr.shotSize = textInfo.label;
+            continue;
+          }
+          targets.push(fr);
+        }
+      }
+    }
+  }
+  if (!targets.length) return false;
+  const classified = await classifyFrameShotSizesWithGemini(targets, { apiKey });
+  let updated = false;
+  for (const [idx, info] of classified.entries()) {
+    const fr = targets[idx];
+    if (fr && info) {
+      fr.shotType = info.shotType;
+      fr.shotSize = info.label;
+      fr.shotSizeRank = info.rank;
+      updated = true;
+    }
+  }
+  return updated;
+}
+
+ipcMain.handle('setShotOrder', wrap(async order => {
+  const { normalizeShotOrder, applyShotOrderToScenes } = require('./shot_order');
+  const shotOrder = normalizeShotOrder(order);
+  db.prepare("INSERT OR REPLACE INTO settings VALUES('shot_order',?)").run(JSON.stringify(shotOrder));
+  const days = loadDays();
+  if (days.length) {
+    await classifyUnlabeledFramesInDays(days).catch(() => {});
+    const upd = db.prepare('UPDATE shoot_days SET json=? WHERE number=?');
+    db.transaction(() => {
+      for (const d of days) {
+        d.shotOrder = shotOrder;
+        const orderedSceneNums = [];
+        for (const ev of d.events || []) {
+          if (ev.kind === 'SHOOT' && Array.isArray(ev.scenes)) {
+            ev.scenes = applyShotOrderToScenes(ev.scenes, shotOrder);
+            ev.sceneNumbers = ev.scenes.map(s => s.number);
+            orderedSceneNums.push(...ev.sceneNumbers);
+          }
+        }
+        if (orderedSceneNums.length) d.scenes = orderedSceneNums;
+        upd.run(JSON.stringify(d), d.number);
+      }
+    })();
+  }
+  return { shotOrder, days };
+}));
 // Desktop OAuth clients are public identifiers; never put a client secret in this app.
 const googleClientId = () => process.env.FILMBRAIN_GOOGLE_CLIENT_ID || '820418244904-40ppqip1tdkhcsvfh2t4rh820dljkv0t.apps.googleusercontent.com';
 const googleClientSecret = () => process.env.FILMBRAIN_GOOGLE_CLIENT_SECRET || setting('google_client_secret', '');
@@ -96,37 +191,103 @@ ipcMain.handle('ingest', wrap(async files => { const out = []; for (const f of f
 ipcMain.handle('docs', wrap(() => db.prepare('SELECT id,name,kind,stage,confidence,reasoning,summary,status,created FROM documents ORDER BY id DESC').all()));
 ipcMain.handle('clearDocs', wrap(() => { db.exec("DELETE FROM elements; DELETE FROM scenes; DELETE FROM documents; DELETE FROM shoot_days; DELETE FROM settings WHERE key='loose_board_panels';"); return true; }));
 ipcMain.handle('getBoardPanels', wrap(() => {
-  const panels = JSON.parse(db.prepare("SELECT value FROM settings WHERE key='loose_board_panels'").get()?.value || '[]');
+  const loose = loadBoardPanels(db);
   const { compareScriptOrder } = require('./clip_matcher');
   const frameMap = new Map();
-  for (const s of db.prepare('SELECT number, location, heading, frames FROM scenes ORDER BY id').all()) {
+  const scenePanels = [];
+  const sceneRows = db.prepare('SELECT id, number, location, heading, tod, frames FROM scenes ORDER BY CAST(number AS INTEGER), id').all();
+  for (const s of sceneRows) {
     let frs = [];
     try { frs = JSON.parse(s.frames || '[]'); } catch {}
     if (frs.length) {
       for (const f of frs) {
         const fid = String(f.id || '').trim();
         if (fid && !frameMap.has(fid.toUpperCase())) {
-          frameMap.set(fid.toUpperCase(), { number: fid, location: f.description || s.location || s.heading || '' });
+          frameMap.set(fid.toUpperCase(), { id: s.id, number: fid, sceneNumber: String(s.number), heading: s.heading || '', location: f.description || s.location || s.heading || '' });
+        }
+        if (f.imageDataUrl) {
+          scenePanels.push({
+            sceneId: s.id,
+            sceneNumber: String(s.number),
+            sceneHeading: s.heading || '',
+            sceneLocation: s.location || '',
+            shotId: fid,
+            matchedId: fid,
+            caption: f.description || '',
+            dataUrl: f.imageDataUrl,
+            fromScene: true,
+          });
         }
       }
     } else if (s.number && !frameMap.has(String(s.number).toUpperCase())) {
-      frameMap.set(String(s.number).toUpperCase(), { number: String(s.number), location: s.location || s.heading || '' });
+      frameMap.set(String(s.number).toUpperCase(), { id: s.id, number: String(s.number), sceneNumber: String(s.number), heading: s.heading || '', location: s.location || s.heading || '' });
     }
   }
+  const scheduleOrder = new Map();
+  const frameOrder = new Map();
+  const frameShotMeta = new Map();
+  try {
+    let pos = 0;
+    let fPos = 0;
+    for (const d of loadDays()) {
+      for (const s of d.scenes || []) {
+        const key = String(typeof s === 'object' && s ? (s.number ?? s.scene ?? '') : (s ?? '')).trim().toUpperCase();
+        if (key && !scheduleOrder.has(key)) scheduleOrder.set(key, pos++);
+      }
+      for (const ev of d.events || []) {
+        if (ev.kind !== 'SHOOT') continue;
+        for (const sc of ev.scenes || []) {
+          for (const fr of sc.frames || []) {
+            const fk = String(fr.id || '').trim().replace(/[.\s]+/g, '-').toUpperCase();
+            if (fk && !frameOrder.has(fk)) {
+              frameOrder.set(fk, fPos++);
+              if (fr.shotType || fr.shotSize) {
+                frameShotMeta.set(fk, { shotType: fr.shotType || '', shotSize: fr.shotSize || '' });
+              }
+            }
+          }
+        }
+      }
+    }
+  } catch {}
+  const orderOf = (sceneNum) => {
+    const k = String(sceneNum || '').trim().toUpperCase();
+    return scheduleOrder.has(k) ? scheduleOrder.get(k) : 999999;
+  };
+  const frameOrderOf = (panel) => {
+    const fk = String(panel.matchedId || panel.shotId || '').trim().replace(/[.\s]+/g, '-').toUpperCase();
+    return fk && frameOrder.has(fk) ? frameOrder.get(fk) : 999999;
+  };
   const scenes = [...frameMap.values()].sort((a, b) => compareScriptOrder(a.number, b.number));
-  const sortedPanels = panels
-    .map((p, origIndex) => ({ ...p, origIndex }))
-    .sort((a, b) => compareScriptOrder(a.matchedId || a.shotId || 'ZZZ', b.matchedId || b.shotId || 'ZZZ'));
-  return { panels: sortedPanels, scenes };
+  const rawPanels = loose.length ? loose : scenePanels;
+  const sortedPanels = rawPanels
+    .map((p, origIndex) => {
+      const fk = String(p.matchedId || p.shotId || '').trim().replace(/[.\s]+/g, '-').toUpperCase();
+      const meta = fk ? frameShotMeta.get(fk) : null;
+      return { ...p, origIndex, ...(meta || {}) };
+    })
+    .sort((a, b) => {
+      const fDiff = frameOrderOf(a) - frameOrderOf(b);
+      if (fDiff !== 0) return fDiff;
+      const scA = a.sceneNumber || String(a.matchedId || a.shotId || '').split('-')[0];
+      const scB = b.sceneNumber || String(b.matchedId || b.shotId || '').split('-')[0];
+      const diff = orderOf(scA) - orderOf(scB);
+      if (diff !== 0) return diff;
+      return compareScriptOrder(a.matchedId || a.shotId || 'ZZZ', b.matchedId || b.shotId || 'ZZZ');
+    });
+  const editableScenes = sceneRows
+    .map(s => ({ id: s.id, number: String(s.number), heading: s.heading || `Scene ${s.number}`, location: s.location || '', tod: s.tod || '' }))
+    .sort((a, b) => orderOf(a.number) - orderOf(b.number) || compareScriptOrder(a.number, b.number));
+  return { panels: sortedPanels, scenes, editableScenes };
 }));
 const ensureMatchMemory = () => db.exec("CREATE TABLE IF NOT EXISTS panel_match_memory(id INTEGER PRIMARY KEY, panel_caption TEXT, visual_summary TEXT, scene_number TEXT, scene_desc TEXT, created DATETIME DEFAULT CURRENT_TIMESTAMP)");
 ipcMain.handle('assignBoardPanel', wrap(({ index, scene }) => {
   ensureMatchMemory();
-  const panels = JSON.parse(db.prepare("SELECT value FROM settings WHERE key='loose_board_panels'").get()?.value || '[]');
+  const panels = loadBoardPanels(db);
   if (index < 0 || index >= panels.length) throw Error('Invalid panel index');
   const shotId = scene ? String(scene).trim() : '';
   panels[index] = { ...panels[index], shotId, matchedId: '' };
-  db.prepare("INSERT OR REPLACE INTO settings VALUES('loose_board_panels',?)").run(JSON.stringify(panels));
+  saveBoardPanels(db, panels);
   if (shotId) {
     const scRow = db.prepare('SELECT number, location, heading FROM scenes WHERE number=? LIMIT 1').get(shotId);
     const sceneDesc = scRow ? [scRow.location, scRow.heading].filter(Boolean).join(' - ') : '';
@@ -320,8 +481,8 @@ ipcMain.handle('approve', wrap(async id => {
   const docExt=path.extname(d.path||'').toLowerCase();
   if(['.png','.jpg','.jpeg','.webp'].includes(docExt) && !namedImageShot(d.name)){
     const panels=await sliceStoryboardImage(d.path);
-    const existing=JSON.parse(db.prepare("SELECT value FROM settings WHERE key='loose_board_panels'").get()?.value||'[]');
-    db.prepare("INSERT OR REPLACE INTO settings VALUES('loose_board_panels',?)").run(JSON.stringify([...existing,...panels]));
+    const existing = loadBoardPanels(db);
+    saveBoardPanels(db, [...existing, ...panels]);
     db.prepare("UPDATE documents SET kind='storyboard',stage='pre-production',status='approved',reasoning=? WHERE id=?").run(`Sliced into ${panels.length} storyboard panel(s).`,id);
     return true;
   }
@@ -333,10 +494,31 @@ ipcMain.handle('approve', wrap(async id => {
     }
     let items=parseStoryboard(d.text,d.name);
     if(!items.length && pdfPanels.length){
-      const existing=JSON.parse(db.prepare("SELECT value FROM settings WHERE key='loose_board_panels'").get()?.value||'[]');
-      db.prepare("INSERT OR REPLACE INTO settings VALUES('loose_board_panels',?)").run(JSON.stringify([...existing,...pdfPanels]));
-      db.prepare("UPDATE documents SET kind='storyboard',stage='pre-production',status='approved',reasoning=? WHERE id=?").run(`Extracted ${pdfPanels.length} embedded PDF storyboard panel(s).`,id);
-      return true;
+      items=require('./pdf_storyboard').panelsToScenes(pdfPanels,d.name);
+      pdfPanels=[];
+    }
+    if(!items.length && ext==='.pdf'){
+      const scriptScenes=d.text && d.text.trim() ? parseScript(d.text) : [];
+      if(scriptScenes.length){
+        items=scriptScenes.map((s,idx)=>({
+          number:String(s.number||idx+1),
+          heading:s.heading||`Scene ${s.number||idx+1}`,
+          location:s.location||'Location TBD',
+          tod:s.tod||'DAY',
+          characters:s.characters||[],
+          frames:[{id:`${s.number||idx+1}-1`,description:s.heading||`Scene ${s.number||idx+1}`}]
+        }));
+      }else{
+        const base=path.basename(d.name,ext)||'Storyboard';
+        items=[{
+          number:'1',
+          heading:base,
+          location:'Location TBD',
+          tod:'DAY',
+          characters:[],
+          frames:[{id:'1-1',description:(d.text||'').trim().slice(0,240)||base}]
+        }];
+      }
     }
     if(!items.length)throw new Error('No scene/shot IDs could be matched. Use IDs such as 1-1 in the storyboard rows, or name each loose image with its matching ID (for example 1-1.jpg).');
     if(pdfPanels.length){
@@ -348,8 +530,8 @@ ipcMain.handle('approve', wrap(async id => {
         else unmatchedPdf.push(p);
       }
       if(unmatchedPdf.length){
-        const existing=JSON.parse(db.prepare("SELECT value FROM settings WHERE key='loose_board_panels'").get()?.value||'[]');
-        db.prepare("INSERT OR REPLACE INTO settings VALUES('loose_board_panels',?)").run(JSON.stringify([...existing,...unmatchedPdf]));
+        const existing = loadBoardPanels(db);
+        saveBoardPanels(db, [...existing, ...unmatchedPdf]);
       }
     }
     if(['.xlsx','.xlsm'].includes(ext))items=await attachWorkbookImages(d.path,items);
@@ -394,7 +576,102 @@ ipcMain.handle('updateScene', wrap((id, updates) => {
   const characters=Array.isArray(updates.characters)?updates.characters.map(x=>String(x).trim()).filter(Boolean):typeof updates.characters==='string'?updates.characters.split(/[,\n|]/).map(x=>x.trim()).filter(Boolean):JSON.parse(scene.characters||'[]');
   db.prepare('UPDATE scenes SET number=?,heading=?,location=?,tod=?,characters=?,day_hint=? WHERE id=?').run(number,heading,location,tod,JSON.stringify(characters),dayHint,id);
   db.prepare('INSERT INTO history(action,detail) VALUES(?,?)').run('edit',`Scene ${number} updated in review`);
-  return {...scene,number,heading,location,tod,characters,day_hint:dayHint};
+  let updatedDays = [];
+  try {
+    const days = loadDays();
+    if (days.length) {
+      const { recalculateDayEvents } = require('./production_scheduler');
+      const scMap = new Map(loadScenes().map(s => [String(s.number), s]));
+      const upd = db.prepare('UPDATE shoot_days SET json=? WHERE number=?');
+      db.transaction(() => {
+        for (const d of days) {
+          let changed = false;
+          const richByNum = new Map();
+          for (const ev of d.events || []) {
+            for (const sc of ev.scenes || []) {
+              const k = String(sc.number ?? sc.scene ?? '');
+              if (k === String(scene.number)) {
+                sc.number = number;
+                sc.heading = heading;
+                sc.location = location;
+                changed = true;
+              }
+              if (k && !richByNum.has(k)) richByNum.set(k, sc);
+            }
+          }
+          if (changed) {
+            const sceneNums = (d.scenes || []).map(s => typeof s === 'object' && s ? String(s.number ?? s.scene ?? '') : String(s ?? '')).filter(Boolean);
+            const sceneObjs = sceneNums.map(n => scMap.get(n) || { number: n });
+            d.locations = [...new Set(sceneObjs.map(s => String(s.location || '').trim()).filter(Boolean))];
+            if (Array.isArray(d.events) && d.events.length && sceneObjs.length) {
+              d.events = recalculateDayEvents(d, sceneObjs, richByNum);
+            }
+            upd.run(JSON.stringify(d), d.number);
+          }
+        }
+      })();
+      updatedDays = days;
+    }
+  } catch {}
+  return {...scene,number,heading,location,tod,characters,day_hint:dayHint,days:updatedDays};
+}));
+ipcMain.handle('updateScenesBatch', wrap((edits) => {
+  if (!Array.isArray(edits) || !edits.length) return { count: 0, days: loadDays() };
+  const updScene = db.prepare('UPDATE scenes SET heading=?,location=? WHERE id=?');
+  const getScene = db.prepare('SELECT id,number,heading,location FROM scenes WHERE id=?');
+  const changedByNum = new Map();
+  db.transaction(() => {
+    for (const item of edits) {
+      const id = Number(item?.id);
+      const val = String(item?.location || item?.heading || '').trim();
+      if (!Number.isInteger(id) || !val) continue;
+      const sc = getScene.get(id);
+      if (!sc) continue;
+      updScene.run(val, val, id);
+      changedByNum.set(String(sc.number), val);
+    }
+  })();
+  let updatedDays = [];
+  if (changedByNum.size) {
+    try {
+      const days = loadDays();
+      if (days.length) {
+        const { recalculateDayEvents } = require('./production_scheduler');
+        const scMap = new Map(loadScenes().map(s => [String(s.number), s]));
+        const upd = db.prepare('UPDATE shoot_days SET json=? WHERE number=?');
+        db.transaction(() => {
+          for (const d of days) {
+            let changed = false;
+            const richByNum = new Map();
+            for (const ev of d.events || []) {
+              for (const sc of ev.scenes || []) {
+                const k = String(sc.number ?? sc.scene ?? '');
+                if (changedByNum.has(k)) {
+                  const val = changedByNum.get(k);
+                  sc.heading = val;
+                  sc.location = val;
+                  changed = true;
+                }
+                if (k && !richByNum.has(k)) richByNum.set(k, sc);
+              }
+            }
+            if (changed) {
+              const sceneNums = (d.scenes || []).map(s => typeof s === 'object' && s ? String(s.number ?? s.scene ?? '') : String(s ?? '')).filter(Boolean);
+              const sceneObjs = sceneNums.map(n => scMap.get(n) || { number: n });
+              d.locations = [...new Set(sceneObjs.map(s => String(s.location || '').trim()).filter(Boolean))];
+              if (Array.isArray(d.events) && d.events.length && sceneObjs.length) {
+                d.events = recalculateDayEvents(d, sceneObjs, richByNum);
+              }
+              upd.run(JSON.stringify(d), d.number);
+            }
+          }
+        })();
+        updatedDays = days;
+      }
+    } catch {}
+    db.prepare('INSERT INTO history(action,detail) VALUES(?,?)').run('edit', `Updated ${changedByNum.size} scene location(s) in review`);
+  }
+  return { count: changedByNum.size, days: updatedDays };
 }));
 const setting = (k, d) => { const v = db.prepare('SELECT value FROM settings WHERE key=?').get(k)?.value; return v == null ? d : JSON.parse(v); };
 ipcMain.handle('breakdown', wrap(async mode => {
@@ -494,13 +771,86 @@ ipcMain.handle('stage', wrap(() => {
 const { schedule } = require('./scheduler'), { sunTimes } = require('./sun'), { callSheetHTML } = require('./callsheet'), { fetchWeather } = require('./weather'), { estimateDayTiming } = require('./grading');
 const db_ready = () => db.exec("CREATE TABLE IF NOT EXISTS shoot_days(id INTEGER PRIMARY KEY, number INTEGER, date TEXT, json TEXT)");
 const loadScenes = () => db.prepare("SELECT s.*,d.kind source_kind,d.name source_name FROM scenes s JOIN documents d ON d.id=s.doc_id WHERE d.status='approved' AND d.kind IN ('script','storyboard') ORDER BY d.id,s.id").all().map(s => ({ ...s, characters: JSON.parse(s.characters || '[]'), frames:JSON.parse(s.frames||'[]'), requirements:JSON.parse(s.requirements||'[]') }));
-  ipcMain.handle('schedule', wrap(async o => { db_ready(); const sc = loadScenes(); const importedDoc=db.prepare("SELECT id,schedule_json FROM documents WHERE status='approved' AND schedule_json IS NOT NULL ORDER BY id DESC LIMIT 1").get(); if (!sc.length&&!importedDoc) throw new Error('Add production attachments and approve them. A screenplay is optional.');
+  ipcMain.handle('schedule', wrap(async o => { db_ready(); let sc = loadScenes(); const importedDoc=db.prepare("SELECT id,schedule_json FROM documents WHERE status='approved' AND schedule_json IS NOT NULL ORDER BY id DESC LIMIT 1").get();
+  if (!sc.length && !importedDoc) {
+    const looseForBuild = loadBoardPanels(db);
+    const approvedDoc = db.prepare("SELECT * FROM documents WHERE status='approved' ORDER BY id DESC LIMIT 1").get();
+    if (looseForBuild.length && approvedDoc) {
+      const synthesized = require('./pdf_storyboard').panelsToScenes(looseForBuild, approvedDoc.name);
+      const insScene = db.prepare('INSERT INTO scenes(doc_id,number,heading,int_ext,location,tod,eighths,characters,body,day_hint,frames,requirements) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)');
+      db.transaction(() => {
+        for (const s of synthesized) {
+          insScene.run(approvedDoc.id, s.number, s.heading, s.int_ext || '', s.location, s.tod, 0, JSON.stringify(s.characters), s.body, s.day_hint || 1, JSON.stringify(s.frames), JSON.stringify(s.requirements));
+        }
+      })();
+      sc = loadScenes();
+    } else if (approvedDoc) {
+      const ext = path.extname(approvedDoc.path || approvedDoc.name || '').toLowerCase();
+      const base = path.basename(approvedDoc.name || 'Storyboard', ext) || 'Storyboard';
+      const parsedScript = approvedDoc.text && approvedDoc.text.trim() ? parseScript(approvedDoc.text) : [];
+      const fallbackScenes = parsedScript.length
+        ? parsedScript.map((s, idx) => ({
+            number: String(s.number || idx + 1),
+            heading: s.heading || `Scene ${s.number || idx + 1}`,
+            int_ext: s.int_ext || '',
+            location: s.location || 'Location TBD',
+            tod: s.tod || 'DAY',
+            characters: s.characters || [],
+            frames: [{ id: `${s.number || idx + 1}-1`, description: s.heading || `Scene ${s.number || idx + 1}` }],
+            requirements: [],
+          }))
+        : [{
+            number: '1',
+            heading: base,
+            int_ext: '',
+            location: 'Location TBD',
+            tod: 'DAY',
+            characters: [],
+            frames: [{ id: '1-1', description: (approvedDoc.text || '').trim().slice(0, 240) || base }],
+            requirements: [],
+          }];
+      const insScene = db.prepare('INSERT INTO scenes(doc_id,number,heading,int_ext,location,tod,eighths,characters,body,day_hint,frames,requirements) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)');
+      db.transaction(() => {
+        for (const s of fallbackScenes) {
+          insScene.run(approvedDoc.id, s.number, s.heading, s.int_ext || '', s.location, s.tod, 0, JSON.stringify(s.characters), JSON.stringify({ frames: s.frames, requirements: s.requirements }), 1, JSON.stringify(s.frames), JSON.stringify(s.requirements));
+        }
+      })();
+      sc = loadScenes();
+    }
+  }
+  if (!sc.length&&!importedDoc) throw new Error('Add production attachments and approve them. A screenplay is optional.');
   const hasBoards=sc.some(s=>s.source_kind==='storyboard');
+  const { normalizeShotOrder, applyShotOrderToScenes } = require('./shot_order');
+  const shotOrder = normalizeShotOrder(o?.shotOrder || 'wide-to-tight');
+  db.prepare("INSERT OR REPLACE INTO settings VALUES('shot_order',?)").run(JSON.stringify(shotOrder));
+  const schedOpts = { ...(o || {}), shotOrder };
   let r;
-  if(importedDoc){const importedScenes=sc.filter(s=>Number(s.doc_id)!==Number(importedDoc.id));const days=buildDaysFromSchedule(JSON.parse(importedDoc.schedule_json),importedScenes,o);r={days,warnings:days.flatMap(d=>(d.warnings||[]).map(w=>`Day ${d.number}: ${w}`))}}
-  else if(hasBoards){const {scheduleProduction}=require('./production_scheduler');const uniq=new Map();for(const s of sc.filter(x=>x.source_kind==='storyboard')){const key=`${s.day_hint||'?'}/${String(s.number).toUpperCase()}`;if(!uniq.has(key))uniq.set(key,{...s});else{const v=uniq.get(key);v.frames=[...new Map([...v.frames,...s.frames].map(f=>[`${f.id}|${f.description}|${f.frame}`,f])).values()];v.requirements=[...new Set([...v.requirements,...s.requirements])];v.characters=[...new Set([...v.characters,...s.characters])];}}r=scheduleProduction([...uniq.values()],o)}
-  else {r=schedule(sc,o);const els=elsByScene(),scMap=new Map(sc.map(s=>[String(s.number),s]));r.days.forEach(d=>{d.timing=estimateDayTiming(d.scenes.map(n=>scMap.get(String(n))).filter(Boolean),els)})}
-  const loosePanels = JSON.parse(db.prepare("SELECT value FROM settings WHERE key='loose_board_panels'").get()?.value || '[]');
+  if(importedDoc){
+    const importedScenes=sc.filter(s=>Number(s.doc_id)!==Number(importedDoc.id));
+    const days=buildDaysFromSchedule(JSON.parse(importedDoc.schedule_json),importedScenes,schedOpts);
+    for (const d of days) {
+      d.shotOrder = shotOrder;
+      for (const ev of d.events || []) {
+        if (ev.kind === 'SHOOT' && Array.isArray(ev.scenes)) {
+          ev.scenes = applyShotOrderToScenes(ev.scenes, shotOrder);
+        }
+      }
+    }
+    r={days,warnings:days.flatMap(d=>(d.warnings||[]).map(w=>`Day ${d.number}: ${w}`)),shotOrder};
+  }
+  else if(hasBoards){const {scheduleProduction}=require('./production_scheduler');const uniq=new Map();for(const s of sc.filter(x=>x.source_kind==='storyboard')){const key=`${s.day_hint||'?'}/${String(s.number).toUpperCase()}`;if(!uniq.has(key))uniq.set(key,{...s});else{const v=uniq.get(key);v.frames=[...new Map([...v.frames,...s.frames].map(f=>[`${f.id}|${f.description}|${f.frame}`,f])).values()];v.requirements=[...new Set([...v.requirements,...s.requirements])];v.characters=[...new Set([...v.characters,...s.characters])];}}r=scheduleProduction([...uniq.values()],schedOpts)}
+  else {r=schedule(sc,schedOpts);r.shotOrder=shotOrder;const els=elsByScene(),scMap=new Map(sc.map(s=>[String(s.number),s]));r.days.forEach(d=>{d.shotOrder=shotOrder;d.timing=estimateDayTiming(d.scenes.map(n=>scMap.get(String(n))).filter(Boolean),els)})}
+  try {
+    const { extractLocationAddresses, applyGpsTravelTimesToDays } = require('./travel_time');
+    const allDocs = db.prepare("SELECT name, kind, text FROM documents WHERE status!='rejected'").all();
+    const addressMap = extractLocationAddresses(allDocs, sc);
+    if (addressMap.size) {
+      const gps = await applyGpsTravelTimesToDays(r.days, addressMap, { apiKey: googleMapsKey() });
+      r.days = gps.days;
+      if (gps.warnings.length) r.warnings = [...(r.warnings || []), ...gps.warnings];
+    }
+  } catch {}
+  const loosePanels = loadBoardPanels(db);
   if (loosePanels.length) {
     const words = s => new Set(String(s || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(w => w.length > 2));
     // Collect all valid frame IDs in this shooting schedule so garbled OCR IDs (e.g. "4C-2") aren't trapped in byId
@@ -577,7 +927,7 @@ const loadScenes = () => db.prepare("SELECT s.*,d.kind source_kind,d.name source
           }
         }
         if (updatedSummaries) {
-          db.prepare("INSERT OR REPLACE INTO settings VALUES('loose_board_panels',?)").run(JSON.stringify(loosePanels));
+          saveBoardPanels(db, loosePanels);
         }
       }
     }
@@ -625,6 +975,19 @@ const loadScenes = () => db.prepare("SELECT s.*,d.kind source_kind,d.name source
       const next = pool.find(c => !c.used);
       if (next) { next.used = true; fr.imageDataUrl = next.dataUrl; }
     }
+  }
+  await classifyUnlabeledFramesInDays(r.days).catch(() => {});
+  for (const d of r.days || []) {
+    d.shotOrder = shotOrder;
+    const orderedSceneNums = [];
+    for (const ev of d.events || []) {
+      if (ev.kind === 'SHOOT' && Array.isArray(ev.scenes)) {
+        ev.scenes = applyShotOrderToScenes(ev.scenes, shotOrder);
+        ev.sceneNumbers = ev.scenes.map(s => s.number);
+        orderedSceneNums.push(...ev.sceneNumbers);
+      }
+    }
+    if (orderedSceneNums.length) d.scenes = orderedSceneNums;
   }
   db.exec('DELETE FROM shoot_days'); const ins = db.prepare('INSERT INTO shoot_days(number,date,json) VALUES(?,?,?)');
   db.transaction(() => r.days.forEach(d => ins.run(d.number, d.date, JSON.stringify(d))))();
@@ -687,18 +1050,19 @@ ipcMain.handle('llmDownload', wrap(async event => {
   });
   return { installed: true, modelPath };
 }));
-const llmUndoStack = [];
 ipcMain.handle('llmEditSchedule', wrap(async ({ instruction, info } = {}) => {
   db_ready();
   const days = loadDays();
   if (!days.length) throw new Error('Build a schedule first before giving AI directions.');
   const trimmed = String(instruction || '').trim();
   if (!trimmed) throw new Error('Enter an instruction first.');
-  if (/^(?:undo|change\s+it\s+back|revert(?:\s+it)?|go\s+back|jirraffe)$/i.test(trimmed)) {
+  const llmUndoStack = loadUndoStack(db);
+  if (/^(?:undo|change\s+it\s+back|revert(?:\s+it)?|go\s+back)$/i.test(trimmed)) {
     if (!llmUndoStack.length) {
       return { summary: 'Nothing to undo yet.', applied: [], days, info: info || {} };
     }
     const prev = llmUndoStack.pop();
+    saveUndoStack(db, llmUndoStack);
     db.exec('DELETE FROM shoot_days');
     const ins = db.prepare('INSERT INTO shoot_days(number,date,json) VALUES(?,?,?)');
     db.transaction(() => prev.days.forEach(d => ins.run(d.number, d.date || '', JSON.stringify(d))))();
@@ -712,22 +1076,23 @@ ipcMain.handle('llmEditSchedule', wrap(async ({ instruction, info } = {}) => {
     days,
     info || {}
   );
-  const prevByDay = new Map(days.map(d => [d.number, new Set((d.scenes || []).map(s => typeof s === 'object' && s ? String(s.number ?? s.scene ?? '') : String(s ?? '')))]));
+  const prevByDay = new Map(days.map(d => [d.number, (d.scenes || []).map(s => typeof s === 'object' && s ? String(s.number ?? s.scene ?? '') : String(s ?? ''))]));
   const edited = localLlm.applyScheduleEdits(days, info || {}, actions);
+  const { recalculateDayEvents } = require('./production_scheduler');
   const els = elsByScene();
   const scMap = new Map(loadScenes().map(s => [String(s.number), s]));
   edited.days.forEach(d => {
     const sceneNums = (d.scenes || []).map(s => typeof s === 'object' && s ? String(s.number ?? s.scene ?? '') : String(s ?? '')).filter(Boolean);
-    const sceneObjs = sceneNums.map(n => scMap.get(n)).filter(Boolean);
+    const sceneObjs = sceneNums.map(n => scMap.get(n) || { number: n }).filter(Boolean);
     if (sceneObjs.length) {
       d.locations = [...new Set(sceneObjs.map(s => String(s.location || '').trim()).filter(Boolean))];
     }
-    const prevSet = prevByDay.get(d.number);
-    const sameSet = prevSet && prevSet.size === sceneNums.length && sceneNums.every(n => prevSet.has(n));
-    if (!(sameSet && d.timing) && sceneObjs.length) {
+    const prevOrder = prevByDay.get(d.number);
+    const sameOrder = prevOrder && prevOrder.length === sceneNums.length && sceneNums.every((n, i) => prevOrder[i] === n);
+    if (!(sameOrder && d.timing) && sceneObjs.length) {
       d.timing = estimateDayTiming(sceneObjs, els);
     }
-    if (Array.isArray(d.events) && d.events.length && sceneNums.length) {
+    if (!sameOrder && Array.isArray(d.events) && d.events.length && sceneNums.length) {
       const richByNum = new Map();
       for (const ev of d.events) {
         for (const s of (ev.scenes || [])) {
@@ -735,43 +1100,13 @@ ipcMain.handle('llmEditSchedule', wrap(async ({ instruction, info } = {}) => {
           if (k && !richByNum.has(k)) richByNum.set(k, s);
         }
       }
-      const slots = d.timing?.slots || [];
-      const slotByNum = new Map(slots.map(sl => [String(sl.scene ?? ''), sl]));
-      const headers = d.events.filter(e => ['Production Call', 'Breakfast RTS', 'General Crew Call'].includes(e.kind));
-      const footers = d.events.filter(e => ['Lunch', 'Camera Wrap', 'Crew Out'].includes(e.kind));
-      const shootEvents = [];
-      let cur = null;
-      sceneNums.forEach((num, idx) => {
-        const scObj = scMap.get(num) || {};
-        const rich = richByNum.get(num) || {};
-        const slot = slotByNum.get(num) || slots[idx] || {};
-        const loc = String(scObj.location || rich.location || 'LOCATION TBD').trim();
-        const start = slot.start || rich.start || '';
-        const end = slot.end || rich.end || '';
-        const merged = { ...scObj, ...rich, number: num, location: loc, start, end };
-        if (!cur || cur.location.toUpperCase() !== loc.toUpperCase()) {
-          cur = { kind: 'SHOOT', location: loc, sceneNumbers: [], scenes: [], start, end };
-          shootEvents.push(cur);
-        }
-        cur.sceneNumbers.push(num);
-        cur.scenes.push(merged);
-        if (end) cur.end = end;
-      });
-      const lastEnd = shootEvents.at(-1)?.end;
-      if (lastEnd) {
-        footers.forEach(f => {
-          if (f.kind === 'Camera Wrap' || f.kind === 'Crew Out') {
-            f.start = lastEnd;
-            f.end = lastEnd;
-          }
-        });
-      }
-      d.events = [...headers, ...shootEvents, ...footers];
+      d.events = recalculateDayEvents(d, sceneObjs, richByNum);
     }
   });
   if (edited.applied && edited.applied.length) {
     llmUndoStack.push(snapshot);
     if (llmUndoStack.length > 20) llmUndoStack.shift();
+    saveUndoStack(db, llmUndoStack);
   }
   db.exec('DELETE FROM shoot_days');
   const ins = db.prepare('INSERT INTO shoot_days(number,date,json) VALUES(?,?,?)');

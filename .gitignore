@@ -2,3 +2,5 @@
 samples/
 node_modules/
 .env.local
+dist/
+eng.traineddata
