@@ -7,7 +7,8 @@
     "rebuild": "echo No native rebuild needed",
     "director": "node scripts/agent-director.js",
     "dist": "electron-builder --win portable",
-    "test": "node src/script.test.js && node src/ops.test.js && node src/more.test.js && node src/notes.test.js && node src/risk.test.js && node src/google.test.js && node src/production_input.test.js && node src/ingest.test.js && node src/clip_matcher.test.js && node src/vision_matcher.test.js && node src/pdf_storyboard.test.js && node src/text_clean.test.js && node src/schedule_xlsx.test.js && node figma-plugin/rop_schedule.test.js && node figma-plugin/schedule_html.test.js"
+    "dist:mac": "electron-builder --mac",
+    "test": "node src/script.test.js && node src/ops.test.js && node src/more.test.js && node src/notes.test.js && node src/risk.test.js && node src/google.test.js && node src/production_input.test.js && node src/ingest.test.js && node src/clip_matcher.test.js && node src/vision_matcher.test.js && node src/pdf_storyboard.test.js && node src/text_clean.test.js && node src/schedule_xlsx.test.js && node src/shot_order_and_gps.test.js && node figma-plugin/rop_schedule.test.js && node figma-plugin/schedule_html.test.js"
   },
   "build": {
     "appId": "com.filmbrain.app",
@@ -21,6 +22,11 @@
     ],
     "win": {
       "target": "portable"
+    },
+    "mac": {
+      "target": ["dmg", "zip"],
+      "category": "public.app-category.productivity",
+      "identity": null
     }
   },
   "dependencies": {
