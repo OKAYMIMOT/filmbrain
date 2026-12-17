@@ -329,6 +329,85 @@ async function matchPanelsWithGemini(apiKey, panels, scenes, options = {}) {
   });
 }
 
+const SHOT_CODE_META = {
+  EWS: { rank: 1, label: 'Extreme Wide / Establishing' },
+  WS: { rank: 2, label: 'Wide / Master' },
+  MWS: { rank: 3, label: 'Medium Wide' },
+  MS: { rank: 4, label: 'Medium / OTS' },
+  MCU: { rank: 5, label: 'Medium Close-Up' },
+  CU: { rank: 6, label: 'Close-Up / Tight' },
+  ECU: { rank: 7, label: 'Extreme Close-Up / Insert' },
+};
+
+async function classifyFrameShotSizesWithGemini(frames, options = {}) {
+  const key = String(options.apiKey || '').trim();
+  const fetchFn = options.fetchFn || globalThis.fetch;
+  const model = options.model || DEFAULT_GEMINI_MODEL;
+  if (!key || typeof fetchFn !== 'function' || !Array.isArray(frames) || !frames.length) {
+    return new Map();
+  }
+
+  const candidates = [];
+  for (let i = 0; i < frames.length; i++) {
+    const f = frames[i];
+    if (!f || !f.imageDataUrl) continue;
+    const parsed = parseDataUrl(f.imageDataUrl);
+    if (!parsed) continue;
+    candidates.push({ index: i, frame: f, parsed });
+  }
+  if (!candidates.length) return new Map();
+
+  const results = new Map();
+  for (let start = 0; start < candidates.length; start += DESCRIBE_BATCH_SIZE) {
+    const batch = candidates.slice(start, start + DESCRIBE_BATCH_SIZE);
+    const parts = [
+      {
+        text: [
+          'You are a Director of Photography and 1st AD classifying storyboard frames by camera shot size.',
+          'For EACH numbered storyboard frame image below, classify its visual framing into EXACTLY ONE of these 7 codes:',
+          '- EWS: Extreme Wide / Establishing / Aerial / Cityscape / Full environment',
+          '- WS: Wide Shot / Full Body / Master / Characters head-to-toe with surroundings',
+          '- MWS: Medium Wide / Cowboy / Knees-up framing',
+          '- MS: Medium Shot / Waist-up / Two-shot / Over-the-shoulder (OTS)',
+          '- MCU: Medium Close-Up / Chest-up / Head and shoulders',
+          '- CU: Close-Up / Tight on face or single subject',
+          '- ECU: Extreme Close-Up / Eyes only / Hand / Prop insert / Detail',
+          '',
+          'Look strictly at the visual framing in each drawing/image. Return ONLY valid JSON:',
+          '{"frames":[{"index":0,"shotType":"WS"}]}',
+        ].join('\n'),
+      },
+    ];
+    for (const item of batch) {
+      parts.push({ text: `\nFrame index ${item.index} (ID: ${item.frame.id || item.index}):` });
+      parts.push({ inlineData: { mimeType: item.parsed.mimeType, data: item.parsed.data } });
+    }
+
+    try {
+      const resp = await callGemini(
+        key,
+        model,
+        {
+          contents: [{ role: 'user', parts }],
+          generationConfig: { temperature: 0.0, responseMimeType: 'application/json' },
+        },
+        fetchFn
+      );
+      const parsed = parseJsonResponse(resp);
+      const arr = Array.isArray(parsed?.frames) ? parsed.frames : [];
+      for (const entry of arr) {
+        const idx = Number(entry?.index);
+        const code = String(entry?.shotType || '').trim().toUpperCase();
+        if (Number.isInteger(idx) && SHOT_CODE_META[code]) {
+          results.set(idx, { shotType: code, ...SHOT_CODE_META[code] });
+        }
+      }
+    } catch {}
+  }
+
+  return results;
+}
+
 module.exports = {
   DEFAULT_GEMINI_MODEL,
   DESCRIBE_BATCH_SIZE,
@@ -336,5 +415,6 @@ module.exports = {
   buildAlignAndVerifyRequest,
   buildGeminiRequest,
   parseGeminiMatches,
-  matchPanelsWithGemini
+  matchPanelsWithGemini,
+  classifyFrameShotSizesWithGemini
 };

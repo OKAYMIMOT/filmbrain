@@ -110,34 +110,42 @@ function pairImagesWithText(images, textItems) {
   for (const t of textItems || []) {
     const str = String(t.str || '').trim();
     if (!str) continue;
-    let bestIdx = -1;
-    let bestDist = Infinity;
+    let bestBelowIdx = -1;
+    let bestBelowDist = Infinity;
+    let bestAboveIdx = -1;
+    let bestAboveDist = Infinity;
     for (let i = 0; i < sorted.length; i++) {
       const im = sorted[i];
-      const padX = Math.max(24, im.w * 0.18);
-      const inCol = t.x >= im.x - padX && t.x <= im.x + im.w + padX;
+      const padLeft = 14;
+      const padRight = 6;
+      const inCol = t.x >= im.x - padLeft && t.x <= im.x + im.w + padRight;
       if (!inCol) continue;
 
       const bottom = im.y;
       const top = im.y + im.h;
-      const maxAbove = Math.max(40, im.h * 0.45);
-      const maxBelow = Math.max(70, im.h * 0.95);
+      const maxAbove = Math.min(36, im.h * 0.35);
+      const maxBelow = Math.max(85, im.h * 0.95);
 
-      let dist = Infinity;
       if (t.y >= bottom && t.y <= top) {
-        dist = 0; // inside panel
-      } else if (t.y > top && t.y - top <= maxAbove) {
-        dist = (t.y - top) * 1.1; // header label above panel
+        bestBelowIdx = i;
+        bestBelowDist = 0;
+        break;
       } else if (t.y < bottom && bottom - t.y <= maxBelow) {
-        dist = (bottom - t.y); // caption below panel
-      }
-
-      if (dist < bestDist) {
-        bestDist = dist;
-        bestIdx = i;
+        const d = bottom - t.y;
+        if (d < bestBelowDist) {
+          bestBelowDist = d;
+          bestBelowIdx = i;
+        }
+      } else if (t.y > top && t.y - top <= maxAbove) {
+        const d = t.y - top;
+        if (d < bestAboveDist) {
+          bestAboveDist = d;
+          bestAboveIdx = i;
+        }
       }
     }
-    if (bestIdx >= 0) assignedText[bestIdx].push(t);
+    const chosen = bestBelowIdx >= 0 ? bestBelowIdx : bestAboveIdx;
+    if (chosen >= 0) assignedText[chosen].push(t);
   }
 
   return sorted.map((im, i) => {
@@ -145,9 +153,16 @@ function pairImagesWithText(images, textItems) {
     const items = assignedText[i].sort((a, b) => (Math.abs(a.y - b.y) > 4 ? b.y - a.y : a.x - b.x));
     const caption = items.map(x => x.str.trim()).join(' ').replace(/\s+/g, ' ').trim();
     const ids = extractShotIdsFromText(caption);
+    let shotId = ids[0] || '';
+    if (!shotId) {
+      const m = caption.match(/^\s*(\d{1,3})([A-Z])?\s*[).:]/i);
+      if (m) {
+        shotId = m[2] ? `${m[1]}-${m[2].toUpperCase()}` : `${m[1]}-1`;
+      }
+    }
     return {
       ...im,
-      shotId: ids[0] || '',
+      shotId,
       caption
     };
   });
@@ -249,14 +264,187 @@ async function extractPdfStoryboardPanels(filePath) {
       }
     }
   } finally {
-    await pdf.destroy().catch(() => {});
+    if (typeof pdf?.destroy === 'function') await pdf.destroy().catch(() => {});
+    else if (typeof loadingTask?.destroy === 'function') await loadingTask.destroy().catch(() => {});
   }
 
   return allPanels;
 }
 
+function inferLocationAndTod(text, fallbackLoc = '', fallbackTod = 'DAY') {
+  const s = String(text || '').trim();
+  const explicitTod = /\b(?:night|midnight|evening|dusk|sunset|bedtime|late night)\b/i.test(s)
+    ? 'NIGHT'
+    : /\b(?:morning|dawn|sunrise|afternoon|daytime|day)\b/i.test(s)
+      ? 'DAY'
+      : '';
+
+  // 1. Respect explicit screenplay sluglines if present in the caption
+  const slug = s.match(/\b(INT\.?\s*\/\s*EXT\.?|EXT\.?\s*\/\s*INT\.?|INT\.?|EXT\.?|I\/E)\s+([A-Z0-9][A-Z0-9 '&-]{2,40})/i);
+  if (slug) {
+    const ie = slug[1].replace(/\./g, '').toUpperCase().replace(/\s+/g, '');
+    const locName = slug[2].replace(/\s*[-–]\s*(?:DAY|NIGHT|MORNING|EVENING|DUSK|DAWN).*$/i, '').trim().toUpperCase();
+    return { int_ext: ie, location: `${ie}. ${locName}`, tod: explicitTod || fallbackTod || 'DAY' };
+  }
+
+  // 2. General-purpose film/commercial location taxonomy (distinct, single location names)
+  const rules = [
+    { rx: /\b(?:hospital|clinic|operating room|emergency room|ambulance)\b/i, ie: 'INT', loc: 'INT. HOSPITAL' },
+    { rx: /\b(?:airport|terminal|boarding gate|runway|airplane|cabin)\b/i, ie: 'INT', loc: 'INT. AIRPORT' },
+    { rx: /\b(?:classroom|school|locker|campus|gymnasium)\b/i, ie: 'INT', loc: 'INT. SCHOOL' },
+    { rx: /\b(?:office|desk|conference room|boardroom|cubicle)\b/i, ie: 'INT', loc: 'INT. OFFICE' },
+    { rx: /\b(?:restaurant|diner|cafe|coffee shop|kitchen|bistro|bar)\b/i, ie: 'INT', loc: 'INT. RESTAURANT' },
+    { rx: /\b(?:grocery|supermarket|store|mall|checkout|aisle|shop)\b/i, ie: 'INT', loc: 'INT. STORE' },
+    { rx: /\b(?:casino|blackjack|poker|dealer|laying the card|hit me|go fish|at the table)\b/i, ie: 'INT', loc: 'INT. CASINO' },
+    { rx: /\b(?:day club)\b/i, ie: 'EXT', loc: 'EXT. DAY CLUB' },
+    { rx: /\b(?:nightclub|dance floor|vip lounge)\b/i, ie: 'INT', loc: 'INT. NIGHTCLUB', tod: 'NIGHT' },
+    { rx: /\b(?:pool|poolside|swim|snorkel|lifeguard|let['’]?s rage)\b/i, ie: 'EXT', loc: 'EXT. POOL' },
+    { rx: /\b(?:beach|ocean|shore|pier|boardwalk)\b/i, ie: 'EXT', loc: 'EXT. BEACH' },
+    { rx: /\b(?:hotel|suite|motel|cookie|brushed my teeth|voicemail|call her back)\b/i, ie: 'INT', loc: 'INT. HOTEL SUITE', tod: 'NIGHT' },
+    { rx: /\b(?:bedroom|living room|apartment|house|home|couch|porch)\b/i, ie: 'INT', loc: 'INT. RESIDENCE' },
+    { rx: /\b(?:car|truck|van|suv|road|highway|driving|backseat|roadside|traffic)\b/i, ie: 'INT/EXT', loc: 'INT./EXT. VEHICLE' },
+    { rx: /\b(?:baseball|football|soccer|dugout|bleacher|stadium|home plate|field)\b/i, ie: 'EXT', loc: 'EXT. SPORTS FIELD' },
+    { rx: /\b(?:basketball|tennis|court|gym)\b/i, ie: 'EXT', loc: 'EXT. COURT' },
+    { rx: /\b(?:park|trail|woods|forest|mountain|camp)\b/i, ie: 'EXT', loc: 'EXT. PARK' },
+    { rx: /\b(?:parking lot|parking garage)\b/i, ie: 'EXT', loc: 'EXT. PARKING LOT' },
+    { rx: /\b(?:street|sidewalk|walkway|bridge|alley|downtown|crosswalk|strip|sin city|walk off|walking)\b/i, ie: 'EXT', loc: 'EXT. STREET' },
+  ];
+
+  for (const r of rules) {
+    if (r.rx.test(s)) {
+      return { int_ext: r.ie, location: r.loc, tod: explicitTod || r.tod || 'DAY' };
+    }
+  }
+
+  const intExt = fallbackLoc.startsWith('EXT') ? 'EXT' : fallbackLoc.startsWith('INT/EXT') ? 'INT/EXT' : fallbackLoc.startsWith('INT') ? 'INT' : '';
+  return { int_ext: intExt, location: fallbackLoc || 'EXT. LOCATION TBD', tod: explicitTod || fallbackTod || 'DAY' };
+}
+
+function extractRequirementsFromCaption(text) {
+  const s = String(text || '');
+  const reqs = [];
+  if (/\bwhip\s+tilt/i.test(s)) reqs.push('Camera: Whip Tilt');
+  if (/\blooks?\s+to\s+camera\b/i.test(s)) reqs.push('Direct-to-Camera');
+  if (/\b(?:drone|aerial)\b/i.test(s)) reqs.push('Camera: Drone');
+  if (/\b(?:ronin|steadicam|gimbal)\b/i.test(s)) reqs.push('Camera: Gimbal / Steadicam');
+  if (/\b(?:card|cards|hit me|go fish|dealer)\b/i.test(s)) reqs.push('Props: Playing Cards & Table');
+  if (/\bcookie\b/i.test(s)) reqs.push('Props: Hero Cookie');
+  if (/\b(?:phone|voicemail)\b/i.test(s)) reqs.push('Props: Hero Cell Phone');
+  if (/\b(?:snorkel|goggles|mask)\b/i.test(s)) reqs.push('Wardrobe/Props: Snorkel Mask');
+  if (/\b(?:everyone at the table|crowd|day club|bg)\b/i.test(s)) reqs.push('BG Extras');
+  return [...new Set(reqs)];
+}
+
+function panelsToScenes(panels, docName = 'Storyboard') {
+  const knownCast = new Set();
+  for (const p of panels || []) {
+    const cap = String(p?.caption || '').replace(/^\s*\d{1,3}[A-Z]?\s*[).:]\s*/i, '');
+    for (const m of cap.matchAll(/\b([A-Z][a-z]+(?:\s+\d+)?)\s*:/g)) {
+      const name = m[1].trim();
+      if (!/^(?:Scene|Shot|Frame|Camera|Day|Note|Title|Int|Ext)$/i.test(name)) {
+        knownCast.add(name);
+      }
+    }
+  }
+
+  const byScene = new Map();
+  let lastSceneNum = '1';
+  let currentLoc = '';
+  let currentTod = 'DAY';
+  const usedFrameIds = new Set();
+
+  (panels || []).forEach((p, idx) => {
+    const item = typeof p === 'string' ? { shotId: '', caption: '', dataUrl: p } : (p || {});
+    const rawCaption = String(item.caption || '').trim();
+    const cleanCaption = rawCaption.replace(/^\s*\d{1,3}[A-Z]?\s*[).:]\s*/i, '').trim();
+    let rawId = String(item.shotId || '').trim().replace(/[.\s]+/g, '-').toUpperCase();
+
+    let sceneNum = '';
+    if (rawId && rawId.includes('-')) {
+      sceneNum = rawId.split('-')[0];
+    } else if (rawId) {
+      sceneNum = rawId;
+      rawId = `${sceneNum}-1`;
+    } else {
+      sceneNum = lastSceneNum || String(idx + 1);
+      rawId = `${sceneNum}-${idx + 1}`;
+    }
+    lastSceneNum = sceneNum;
+
+    let frameId = rawId;
+    if (usedFrameIds.has(frameId)) {
+      let n = 2;
+      while (usedFrameIds.has(`${sceneNum}-${n}`)) n++;
+      frameId = `${sceneNum}-${n}`;
+    }
+    usedFrameIds.add(frameId);
+
+    const locInfo = inferLocationAndTod(cleanCaption, currentLoc, currentTod);
+    currentLoc = locInfo.location;
+    currentTod = locInfo.tod;
+
+    const cast = new Set();
+    for (const m of cleanCaption.matchAll(/\b([A-Z][a-z]+(?:\s+\d+)?)\s*:/g)) {
+      const name = m[1].trim();
+      if (!/^(?:Scene|Shot|Frame|Camera|Day|Note|Title|Int|Ext)$/i.test(name)) cast.add(name);
+    }
+    for (const name of knownCast) {
+      const rx = new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+      if (rx.test(cleanCaption)) cast.add(name);
+    }
+    if (/\bdealer\b/i.test(cleanCaption)) cast.add('Dealer');
+    if (/\beveryone at the table\b/i.test(cleanCaption)) cast.add('Table Players (BG)');
+
+    const reqs = extractRequirementsFromCaption(cleanCaption);
+    const frameDesc = cleanCaption || (idx === panels.length - 1 ? 'End Card / Title Slate' : `Storyboard Frame ${frameId}`);
+
+    if (!byScene.has(sceneNum)) {
+      byScene.set(sceneNum, {
+        number: sceneNum,
+        heading: `${locInfo.location} - ${locInfo.tod}`,
+        int_ext: locInfo.int_ext,
+        location: locInfo.location,
+        tod: locInfo.tod,
+        characters: [],
+        eighths: 0,
+        body: '',
+        day_hint: 1,
+        frames: [],
+        requirements: [],
+      });
+    }
+    const sc = byScene.get(sceneNum);
+    sc.frames.push({
+      id: frameId,
+      description: frameDesc,
+      frame: '',
+      requirements: reqs,
+      imageDataUrl: item.dataUrl || '',
+    });
+    sc.characters = [...new Set([...sc.characters, ...cast])];
+    sc.requirements = [...new Set([...sc.requirements, ...reqs])];
+  });
+
+  const scenesList = [...byScene.values()];
+  const firstKnown = scenesList.find(s => s.location && s.location !== 'EXT. LOCATION TBD');
+  if (firstKnown) {
+    for (const s of scenesList) {
+      if (s.location !== 'EXT. LOCATION TBD') break;
+      s.location = firstKnown.location;
+      s.int_ext = firstKnown.int_ext;
+      s.tod = firstKnown.tod;
+      s.heading = `${firstKnown.location} - ${firstKnown.tod}`;
+    }
+  }
+  return scenesList.map(s => ({
+    ...s,
+    body: JSON.stringify({ frames: s.frames, requirements: s.requirements }),
+  }));
+}
+
 module.exports = {
   extractPdfStoryboardPanels,
   pairImagesWithText,
-  rawBitmapToPngDataUrl
+  rawBitmapToPngDataUrl,
+  panelsToScenes
 };

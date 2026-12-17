@@ -91,3 +91,108 @@ test('parseCrewCallInstruction and applyScheduleEdits shift a specific day call 
   assert.equal(out.days[1].events[5].start, '20:00'); // Camera Wrap
   assert.equal(out.days[1].timing.slots[0].start, '08:30');
 });
+
+test('interpretScheduleInstruction and applyScheduleEdits reorder locations deterministically', async () => {
+  const days = [
+    {
+      number: 1,
+      date: '2026-12-11',
+      locations: ['EXT. LAS VEGAS STRIP / WALKWAY', 'INT. CASINO / BLACKJACK TABLE', 'EXT. DAY CLUB / POOL', 'INT. HOTEL SUITE'],
+      scenes: ['1', '2', '3', '4', '8', '9', '10', '11'],
+      events: [
+        { kind: 'SHOOT', location: 'EXT. LAS VEGAS STRIP / WALKWAY', sceneNumbers: ['1', '2'] },
+        { kind: 'SHOOT', location: 'INT. CASINO / BLACKJACK TABLE', sceneNumbers: ['3', '4'] },
+        { kind: 'SHOOT', location: 'EXT. DAY CLUB / POOL', sceneNumbers: ['8', '9'] },
+        { kind: 'SHOOT', location: 'INT. HOTEL SUITE', sceneNumbers: ['10', '11'] }
+      ]
+    }
+  ];
+  const interp = await interpretScheduleInstruction(
+    '',
+    'LETS REARRANGE THE SHOOTING ORDER. LETS START AT THE DAY CLUB THEN, MOVE TO THE VEGAS STRIP, THEN GO INSIDE THE CASINO THEN HOTEL SUITE',
+    days,
+    {}
+  );
+  assert.equal(interp.actions[0].type, 'reorder_locations');
+  const out = applyScheduleEdits(days, {}, interp.actions);
+  assert.deepEqual(out.days[0].locations, [
+    'EXT. DAY CLUB / POOL',
+    'EXT. LAS VEGAS STRIP / WALKWAY',
+    'INT. CASINO / BLACKJACK TABLE',
+    'INT. HOTEL SUITE'
+  ]);
+  assert.deepEqual(out.days[0].scenes, ['8', '9', '1', '2', '3', '4', '10', '11']);
+});
+
+test('extractJsonObject repairs trailing commas, missing commas, and truncated arrays', () => {
+  const repaired = extractJsonObject('{"summary":"ok","actions":[{"type":"swap_scenes","sceneA":"1","sceneB":"2"}{"type":"group_by_location"},]}');
+  assert.equal(repaired.actions.length, 2);
+  const truncated = extractJsonObject('{"summary":"ok","actions":[{"type":"move_scene","scene":"8","toDay":1},{"type":"move_scene","scene":"9"');
+  assert.equal(truncated.actions.length, 1);
+  assert.equal(truncated.actions[0].scene, '8');
+});
+
+test('interpretScheduleInstruction handles start/end location, swap locations, and frame swaps', async () => {
+  const days = [
+    {
+      number: 1,
+      date: '2026-12-11',
+      locations: ['EXT. LAS VEGAS STRIP / WALKWAY', 'INT. CASINO / BLACKJACK TABLE', 'EXT. DAY CLUB / POOL', 'INT. HOTEL SUITE'],
+      scenes: ['1', '2', '3', '4', '8', '9', '10', '11'],
+      events: [
+        { kind: 'SHOOT', location: 'EXT. LAS VEGAS STRIP / WALKWAY', sceneNumbers: ['1', '2'] },
+        { kind: 'SHOOT', location: 'INT. CASINO / BLACKJACK TABLE', sceneNumbers: ['3', '4'] },
+        { kind: 'SHOOT', location: 'EXT. DAY CLUB / POOL', sceneNumbers: ['8', '9'] },
+        { kind: 'SHOOT', location: 'INT. HOTEL SUITE', sceneNumbers: ['10', '11'] }
+      ]
+    }
+  ];
+
+  const startEnd = await interpretScheduleInstruction('', 'START THE DAY AT THE POOL AND END THE DAY EXT LAS VEGAS STRIP.', days, {});
+  const out1 = applyScheduleEdits(days, {}, startEnd.actions);
+  assert.equal(out1.days[0].locations[0], 'EXT. DAY CLUB / POOL');
+  assert.equal(out1.days[0].locations[3], 'EXT. LAS VEGAS STRIP / WALKWAY');
+
+  const swapLoc = await interpretScheduleInstruction('', 'SWITCH THE POOL LOCATION WITH THE BLACKJACK TABLE', days, {});
+  const out2 = applyScheduleEdits(days, {}, swapLoc.actions);
+  assert.deepEqual(out2.days[0].locations, [
+    'EXT. LAS VEGAS STRIP / WALKWAY',
+    'EXT. DAY CLUB / POOL',
+    'INT. CASINO / BLACKJACK TABLE',
+    'INT. HOTEL SUITE'
+  ]);
+
+  const swapFrame = await interpretScheduleInstruction('', 'switch frame 2-A with frame 3-B', days, {});
+  assert.deepEqual(swapFrame.actions, [{ type: 'swap_scenes', sceneA: '2', sceneB: '3' }]);
+
+  const moveBefore = await interpretScheduleInstruction('', 'MOVE THE POOL LOCATION TO BEFORE THE LAS VEGAS STIP', days, {});
+  const out3 = applyScheduleEdits(days, {}, moveBefore.actions);
+  assert.equal(out3.days.length, 1);
+  assert.deepEqual(out3.days[0].locations, [
+    'EXT. DAY CLUB / POOL',
+    'EXT. LAS VEGAS STRIP / WALKWAY',
+    'INT. CASINO / BLACKJACK TABLE',
+    'INT. HOTEL SUITE'
+  ]);
+
+  const frameDays = [{
+    number: 1,
+    date: '2026-12-11',
+    scenes: ['1', '4', '13'],
+    events: [{
+      kind: 'SHOOT',
+      location: 'INT. BUTT',
+      scenes: [
+        { number: '1', frames: [{ id: '1-1' }, { id: '1-2' }, { id: '1-3' }, { id: '1-4' }, { id: '1-5' }] },
+        { number: '4', frames: [{ id: '4-A' }] },
+        { number: '13', frames: Array.from({ length: 14 }, (_, i) => ({ id: `13-${i + 1}` })) }
+      ]
+    }]
+  }];
+  const moveFrame = await interpretScheduleInstruction('', 'MOVE INT BUTT FRAME 6 AFTER FRAME 20', frameDays, {});
+  assert.equal(moveFrame.actions[0].type, 'move_scene');
+  assert.equal(moveFrame.actions[0].scene, '4');
+  assert.equal(moveFrame.actions[0].afterScene, '13');
+  const out4 = applyScheduleEdits(frameDays, {}, moveFrame.actions);
+  assert.deepEqual(out4.days[0].scenes, ['1', '13', '4']);
+});

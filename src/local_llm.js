@@ -318,6 +318,79 @@ function applyScheduleEdits(daysInput, infoInput = {}, actions = []) {
           ? `Grouped Day ${act.day} scenes by location`
           : 'Grouped scenes by location'
       );
+    } else if (type === 'reorder_locations' && Array.isArray(act.order) && act.order.length) {
+      const targets =
+        act.day != null ? days.filter(x => Number(x.number) === Number(act.day)) : days;
+      const locTokens = (str) =>
+        String(str || '')
+          .toLowerCase()
+          .replace(/\b(?:int\.?|ext\.?|i\/e|the|at|to|in|on|of|and|a|an)\b/g, ' ')
+          .replace(/[^a-z0-9]+/g, ' ')
+          .trim()
+          .split(/\s+/)
+          .filter(Boolean);
+      const scoreLoc = (actual, wanted) => {
+        const a = String(actual || '').toLowerCase();
+        const w = String(wanted || '').toLowerCase().trim();
+        if (!w) return 0;
+        if (a === w) return 100;
+        if (a.includes(w) || w.includes(a)) return 80;
+        const wt = locTokens(w);
+        const at = new Set(locTokens(a));
+        if (!wt.length) return 0;
+        const hits = wt.filter(t => at.has(t)).length;
+        return hits ? Math.round((hits / wt.length) * 60) + hits : 0;
+      };
+      for (const d of targets) {
+        const sceneLocMap = new Map();
+        for (const ev of d.events || []) {
+          if (!ev || !ev.location) continue;
+          for (const sn of ev.sceneNumbers || []) sceneLocMap.set(normSceneId(sn), String(ev.location).trim());
+          for (const sc of ev.scenes || []) {
+            const sn = normSceneId(sc);
+            if (sn) sceneLocMap.set(sn, String(sc.location || ev.location).trim());
+          }
+        }
+        const orderKeys = [];
+        const buckets = new Map();
+        for (const s of d.scenes || []) {
+          const sid = normSceneId(s);
+          const rawLoc = (typeof s === 'object' && s && s.location) || sceneLocMap.get(sid) || 'UNKNOWN';
+          const key = String(rawLoc).trim().toUpperCase();
+          if (!buckets.has(key)) {
+            buckets.set(key, { label: String(rawLoc).trim(), items: [] });
+            orderKeys.push(key);
+          }
+          buckets.get(key).items.push(s);
+        }
+        const remaining = new Set(orderKeys);
+        const sortedKeys = [];
+        for (const wanted of act.order) {
+          let bestKey = null;
+          let bestScore = 0;
+          for (const key of remaining) {
+            const sc = scoreLoc(buckets.get(key).label, wanted);
+            if (sc > bestScore) {
+              bestScore = sc;
+              bestKey = key;
+            }
+          }
+          if (bestKey && bestScore > 0) {
+            sortedKeys.push(bestKey);
+            remaining.delete(bestKey);
+          }
+        }
+        for (const key of orderKeys) {
+          if (remaining.has(key)) sortedKeys.push(key);
+        }
+        d.scenes = sortedKeys.flatMap(k => buckets.get(k).items);
+        d.locations = sortedKeys.map(k => buckets.get(k).label);
+      }
+      applied.push(
+        act.day != null
+          ? `Reordered Day ${act.day} locations`
+          : 'Reordered locations'
+      );
     } else if (type === 'update_scene_note' && act.scene && act.note != null) {
       const targetId = normSceneId(act.scene);
       for (const d of days) {
@@ -345,21 +418,213 @@ function summarizeScheduleForPrompt(days, info) {
       call: info?.call || '',
       date: info?.date || ''
     },
-    days: (days || []).map(d => ({
-      day: d.number,
-      date: d.date || '',
-      call: d.call || d.timing?.call || '',
-      scenes: (d.scenes || []).map(s =>
-        typeof s === 'object' && s
-          ? {
-              scene: s.number ?? s.scene ?? '',
-              location: s.location || '',
-              int_ext: s.int_ext || '',
-              day_night: s.day_night || ''
-            }
-          : { scene: String(s ?? ''), location: '', int_ext: '', day_night: '' }
-      )
-    }))
+    days: (days || []).map(d => {
+      const locByScene = new Map();
+      for (const ev of d.events || []) {
+        if (!ev || !ev.location) continue;
+        for (const sn of ev.sceneNumbers || []) locByScene.set(normSceneId(sn), String(ev.location).trim());
+        for (const sc of ev.scenes || []) {
+          const sn = normSceneId(sc);
+          if (sn) locByScene.set(sn, String(sc.location || ev.location).trim());
+        }
+      }
+      return {
+        day: d.number,
+        date: d.date || '',
+        call: d.call || d.timing?.call || '',
+        locations: d.locations || [],
+        scenes: (d.scenes || []).map(s =>
+          typeof s === 'object' && s
+            ? {
+                scene: s.number ?? s.scene ?? '',
+                location: s.location || locByScene.get(normSceneId(s)) || '',
+                int_ext: s.int_ext || '',
+                day_night: s.day_night || ''
+              }
+            : {
+                scene: String(s ?? ''),
+                location: locByScene.get(normSceneId(s)) || '',
+                int_ext: '',
+                day_night: ''
+              }
+        )
+      };
+    })
+  };
+}
+
+function resolveFrameOrSceneRef(ref, kind, days) {
+  const raw = String(ref || '').trim().toUpperCase();
+  if (!raw) return null;
+  // Build ordered list of all frames across days for 1-based "Frame #N" lookups
+  const allFrames = [];
+  for (const d of days || []) {
+    for (const ev of d.events || []) {
+      if (ev.kind !== 'SHOOT') continue;
+      for (const sc of ev.scenes || []) {
+        const scNum = normSceneId(sc);
+        for (const fr of sc.frames || []) {
+          allFrames.push({ id: String(fr.id || '').trim().toUpperCase(), scene: scNum, day: d.number });
+        }
+      }
+    }
+  }
+  const byFrameId = allFrames.find(f => f.id === raw);
+  if (byFrameId) return { scene: byFrameId.scene, day: byFrameId.day };
+  if (/^frame$/i.test(kind || '') && /^\d+$/.test(raw)) {
+    const idx = Number(raw) - 1;
+    if (idx >= 0 && idx < allFrames.length) {
+      return { scene: allFrames[idx].scene, day: allFrames[idx].day };
+    }
+  }
+  const sceneKey = raw.includes('-') ? raw.split('-')[0] : raw;
+  for (const d of days || []) {
+    if ((d.scenes || []).some(s => normSceneId(s) === sceneKey)) {
+      return { scene: sceneKey, day: d.number };
+    }
+  }
+  return null;
+}
+
+function parseMoveSceneOrFrameInstruction(instruction, days) {
+  const text = String(instruction || '').trim();
+  const m = text.match(/\b(?:move|put|place|shift)\b.*?\b(scene|frame|shot)s?\s*#?\s*([a-z0-9-]+)\b.*?\b(before|after)\b.*?\b(scene|frame|shot)s?\s*#?\s*([a-z0-9-]+)\b/i);
+  if (!m) return null;
+  const src = resolveFrameOrSceneRef(m[2], m[1], days);
+  const rel = m[3].toLowerCase();
+  const dst = resolveFrameOrSceneRef(m[5], m[4], days);
+  if (!src || !dst || src.scene === dst.scene) return null;
+  return {
+    summary: `Moved ${m[1].toLowerCase()} ${m[2]} (Scene ${src.scene}) ${rel} ${m[4].toLowerCase()} ${m[5]} (Scene ${dst.scene})`,
+    actions: [{
+      type: 'move_scene',
+      scene: src.scene,
+      toDay: dst.day,
+      ...(rel === 'before' ? { beforeScene: dst.scene } : { afterScene: dst.scene })
+    }]
+  };
+}
+
+function parseLocationOrderInstruction(instruction, days) {
+  const text = String(instruction || '').trim();
+  if (!text) return null;
+  const dayMatch = text.match(/\bday\s+(\d+)\b/i);
+  const targetDay = dayMatch ? Number(dayMatch[1]) : null;
+  const targetDays = targetDay != null ? (days || []).filter(d => Number(d.number) === targetDay) : (days || []);
+
+  const locSet = new Set();
+  for (const d of targetDays) {
+    for (const l of d.locations || []) if (l) locSet.add(String(l).trim());
+    for (const ev of d.events || []) if (ev?.location) locSet.add(String(ev.location).trim());
+  }
+  const allLocs = [...locSet];
+  if (allLocs.length < 2) return null;
+
+  const lower = text.toLowerCase();
+  const stop = new Set(['int', 'ext', 'location', 'tbd', 'the', 'and', 'of', 'at', 'in', 'to', 'on', 'a', 'an']);
+  const locCandidates = (loc) => {
+    const clean = loc.replace(/^(?:INT\.?\s*\/\s*EXT\.?|EXT\.?\s*\/\s*INT\.?|INT\.?|EXT\.?|I\/E)\s*/i, '').trim();
+    const phrases = clean.split(/[\/,&-]+/).map(p => p.trim().toLowerCase()).filter(p => p.length >= 3);
+    const words = clean.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(w => w.length >= 4 && !stop.has(w));
+    return [...new Set([clean.toLowerCase(), ...phrases, ...words])].sort((a, b) => b.length - a.length);
+  };
+  const findLocIn = (segment) => {
+    const seg = String(segment || '').toLowerCase();
+    let bestLoc = null;
+    let bestLen = 0;
+    for (const loc of allLocs) {
+      for (const c of locCandidates(loc)) {
+        if (seg.includes(c) && c.length > bestLen) {
+          bestLen = c.length;
+          bestLoc = loc;
+        }
+      }
+    }
+    return bestLoc;
+  };
+
+  // 1. Swap two locations: "switch the pool location with the blackjack table"
+  const swapLocMatch = text.match(/\b(?:switch|swap)\s+(.+?)\s+(?:with|and|&)\s+(.+)$/i);
+  if (swapLocMatch) {
+    const locA = findLocIn(swapLocMatch[1]);
+    const locB = findLocIn(swapLocMatch[2]);
+    if (locA && locB && locA !== locB) {
+      const order = [...allLocs];
+      const idxA = order.indexOf(locA);
+      const idxB = order.indexOf(locB);
+      order[idxA] = locB;
+      order[idxB] = locA;
+      return {
+        day: targetDay,
+        order,
+        summary: `Swapped ${locA} with ${locB}`
+      };
+    }
+  }
+
+  // 2. Move location before/after another location: "move the pool location to before the las vegas strip"
+  const moveRelMatch = text.match(/\b(?:move|put|place|shift)\s+(.+?)\s+(?:to\s+)?(before|after)\s+(.+)$/i);
+  if (moveRelMatch) {
+    const locA = findLocIn(moveRelMatch[1]);
+    const rel = moveRelMatch[2].toLowerCase();
+    const locB = findLocIn(moveRelMatch[3]);
+    if (locA && locB && locA !== locB) {
+      const order = allLocs.filter(l => l !== locA);
+      const targetIdx = order.indexOf(locB);
+      const insertIdx = rel === 'before' ? targetIdx : targetIdx + 1;
+      order.splice(insertIdx, 0, locA);
+      return {
+        day: targetDay,
+        order,
+        summary: `Moved ${locA} ${rel} ${locB}`
+      };
+    }
+  }
+
+  // 3. Start / End constraints: "start the day at the pool and end the day ext las vegas strip"
+  const startEndMatch = text.match(/\b(?:start|begin)(?:\s+the\s+day)?\s+(?:at|with|in)?\s*(.+?)\s+(?:and\s+)?(?:end|finish|wrap)(?:\s+the\s+day)?\s+(?:at|with|in)?\s*(.+)$/i);
+  if (startEndMatch) {
+    const startLoc = findLocIn(startEndMatch[1]);
+    const endLoc = findLocIn(startEndMatch[2]);
+    if (startLoc || endLoc) {
+      const middle = allLocs.filter(l => l !== startLoc && l !== endLoc);
+      const order = [
+        ...(startLoc ? [startLoc] : []),
+        ...middle,
+        ...(endLoc && endLoc !== startLoc ? [endLoc] : [])
+      ];
+      return {
+        day: targetDay,
+        order,
+        summary: `Reordered shooting order: ${order.join(' → ')}`
+      };
+    }
+  }
+
+  // 3. General ordered sequence: "start at the day club, then move to the vegas strip, then casino..."
+  if (!/\b(?:rearrange|reorder|order|start|begin|end|finish|move\s+to|then\s+(?:go|move|shoot|head|to)|followed\s+by|first.*then)\b/i.test(text)) {
+    return null;
+  }
+  const hits = [];
+  for (const loc of allLocs) {
+    let bestPos = Infinity;
+    for (const c of locCandidates(loc)) {
+      const idx = lower.indexOf(c);
+      if (idx !== -1 && idx < bestPos) {
+        bestPos = idx;
+      }
+    }
+    if (bestPos < Infinity) {
+      hits.push({ loc, pos: bestPos });
+    }
+  }
+  if (hits.length < 2) return null;
+  hits.sort((a, b) => a.pos - b.pos);
+  const order = hits.map(h => h.loc);
+  return {
+    day: targetDay,
+    order,
+    summary: `Reordered shooting order: ${order.join(' → ')}`
   };
 }
 
@@ -368,11 +633,34 @@ function extractJsonObject(raw) {
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = fenced ? fenced[1].trim() : text;
   const start = candidate.indexOf('{');
-  const end = candidate.lastIndexOf('}');
-  if (start === -1 || end === -1 || end <= start) {
+  if (start === -1) {
     throw new Error('Local model did not return valid JSON.');
   }
-  return JSON.parse(candidate.slice(start, end + 1));
+  const end = candidate.lastIndexOf('}');
+  const slice = end > start ? candidate.slice(start, end + 1) : candidate.slice(start);
+  try {
+    return JSON.parse(slice);
+  } catch {
+    // Repair common small-LLM JSON syntax errors (trailing commas, missing commas between objects, truncated arrays)
+    let repaired = slice
+      .replace(/,\s*([}\]])/g, '$1')
+      .replace(/}\s*{/g, '},{');
+    try {
+      return JSON.parse(repaired);
+    } catch {
+      const lastObjEnd = repaired.lastIndexOf('}');
+      if (lastObjEnd > 0) {
+        const truncated = repaired.slice(0, lastObjEnd + 1).replace(/,\s*$/, '');
+        const openBraces = (truncated.match(/{/g) || []).length - (truncated.match(/}/g) || []).length;
+        const openBrackets = (truncated.match(/\[/g) || []).length - (truncated.match(/\]/g) || []).length;
+        const closed = truncated + ']'.repeat(Math.max(0, openBrackets)) + '}'.repeat(Math.max(0, openBraces));
+        try {
+          return JSON.parse(closed);
+        } catch {}
+      }
+      throw new Error('Local model returned malformed JSON. Try phrasing the direction more concisely.');
+    }
+  }
 }
 
 async function getSession(userDataPath) {
@@ -404,21 +692,43 @@ async function interpretScheduleInstruction(userDataPath, instruction, days, inf
       actions: [{ type: 'set_crew_call', ...(callCmd.day != null ? { day: callCmd.day } : {}), time: callCmd.time }]
     };
   }
-  const swapMatch = String(instruction || '').trim().match(/^(?:switch|swap)\s+(?:scenes?\s+)?([a-z0-9-]+)\s+(?:and|with|&)\s+(?:scenes?\s+)?([a-z0-9-]+)$/i);
+  const swapMatch = String(instruction || '').trim().match(/^(?:switch|swap)\s+(?:(?:scenes?|frames?|shots?)\s+)?([a-z0-9-]+)\s+(?:and|with|&)\s+(?:(?:scenes?|frames?|shots?)\s+)?([a-z0-9-]+)$/i);
   if (swapMatch) {
+    const toSceneId = (val) => {
+      const raw = String(val || '').trim().toUpperCase();
+      const exists = (days || []).some(d => (d.scenes || []).some(s => normSceneId(s) === raw));
+      if (!exists && raw.includes('-')) return raw.split('-')[0];
+      return raw;
+    };
+    const sceneA = toSceneId(swapMatch[1]);
+    const sceneB = toSceneId(swapMatch[2]);
     return {
-      summary: `Swapped scene ${swapMatch[1]} and scene ${swapMatch[2]}`,
-      actions: [{ type: 'swap_scenes', sceneA: swapMatch[1], sceneB: swapMatch[2] }]
+      summary: `Swapped ${swapMatch[1]} and ${swapMatch[2]}`,
+      actions: [{ type: 'swap_scenes', sceneA, sceneB }]
+    };
+  }
+  const moveFrameCmd = parseMoveSceneOrFrameInstruction(instruction, days);
+  if (moveFrameCmd) {
+    return moveFrameCmd;
+  }
+  const locOrderCmd = parseLocationOrderInstruction(instruction, days);
+  if (locOrderCmd) {
+    return {
+      summary: locOrderCmd.summary || `Reordered shooting order: ${locOrderCmd.order.join(' → ')}`,
+      actions: [{ type: 'reorder_locations', ...(locOrderCmd.day != null ? { day: locOrderCmd.day } : {}), order: locOrderCmd.order }]
     };
   }
   const { context, session } = await getSession(userDataPath);
   try {
     const summaryJson = JSON.stringify(summarizeScheduleForPrompt(days, info));
     const prompt = [
-      'You are FilmBrain\'s expert 1st AD and scheduling assistant.',
-      'Your job is to keep the shooting schedule clean, well-formatted, and logically timed:',
-      '- Group scenes by location when possible to minimize company moves and save time.',
-      '- Respect day/night transitions, crew call times, and total shoot-day hours.',
+      'You are FilmBrain\'s expert 1st Assistant Director (1st AD) and commercial/film scheduling assistant.',
+      'Apply professional 1st AD production scheduling rules:',
+      '- Minimize company moves by grouping all scenes at the same location together.',
+      '- Respect the 6-hour meal rule (lunch within 6 hours of General Crew Call to avoid meal penalties).',
+      '- Schedule EXT. DAY scenes during daylight hours and INT./EXT. NIGHT scenes at the end of the day (or split to a night shoot).',
+      '- Keep total shoot days under 12 hours (Crew Call to Camera Wrap + 30–60m Crew Out).',
+      '- Understand references to scenes, storyboard frames/shots (e.g. 2-A, 3-B), and locations (e.g. Pool, Blackjack Table, Vegas Strip).',
       '- Keep scene numbers, location names, and notes cleanly formatted (no broken words or messy spacing).',
       'Convert the user\'s instruction into a JSON object with this exact shape:',
       '{"summary":"short description of changes","actions":[...]}',
@@ -431,6 +741,7 @@ async function interpretScheduleInstruction(userDataPath, instruction, days, inf
       '- {"type":"swap_scenes","sceneA":"15","sceneB":"10"}',
       '- {"type":"swap_days","dayA":1,"dayB":2}',
       '- {"type":"group_by_location","day":1} (omit "day" to group all days)',
+      '- {"type":"reorder_locations","day":1,"order":["EXT. DAY CLUB / POOL","EXT. LAS VEGAS STRIP / WALKWAY"]} (use this to rearrange location shooting order)',
       '- {"type":"update_scene_note","scene":"9","note":"Bring extra batteries"}',
       '',
       'Return ONLY valid JSON. Do not include any extra text.',
@@ -441,7 +752,7 @@ async function interpretScheduleInstruction(userDataPath, instruction, days, inf
 
     const response = await session.prompt(prompt, {
       temperature: 0.1,
-      maxTokens: 700
+      maxTokens: 1200
     });
     const parsed = extractJsonObject(response);
     return {

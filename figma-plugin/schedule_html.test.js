@@ -43,6 +43,14 @@ assert.ok(html.includes('class="call lunch"'));
 assert.ok(html.includes('12:00P'));
 assert.ok(html.includes('#F4B183'));
 assert.ok(html.includes('Lunch'));
+
+const derivedWeekdayHtml = renderScheduleHtml(
+  [{ number: 1, date: '2026-12-09', locations: ['Stage 1'], events: [] }],
+  { title: 'Derived Weekday' }
+);
+assert.ok(derivedWeekdayHtml.includes('DAY: Wednesday'));
+assert.ok(derivedWeekdayHtml.includes('DATE: 12/9/2026'));
+assert.ok(derivedWeekdayHtml.includes('DAY: 1 of 1'));
 assert.ok(!html.includes('<TaylorMade>'));
 assert.ok(html.includes('@page{size:letter landscape'));
 

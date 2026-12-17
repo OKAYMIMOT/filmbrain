@@ -18,6 +18,7 @@ function chooseFrames(page,ids){const nodes=frameCandidates(page),map=new Map();
 function identifiedFrames(page){const nodes=frameCandidates(page),ids=new Set(nodes.flatMap(node=>shotIds(node.name)));for(const text of page.findAll(node=>node.type==='TEXT')){let parent=text.parent;while(parent&&!isFrameCandidate(parent))parent=parent.parent;if(parent)for(const id of shotIds(text.characters))ids.add(id);}return chooseFrames(page,[...ids]);}
 function timing(t){const match=String(t||'').match(/^(\d{1,2}):(\d{2})$/);if(!match)return'TBD';const h=Number(match[1]),m=Number(match[2]);if(h>23||m>59)return'TBD';return`${h%12||12}:${String(m).padStart(2,'0')}${h>=12?'P':'A'}`;}
 function dateLabel(value){const match=String(value||'').match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);return match?`${Number(match[2])}/${Number(match[3])}/${match[1]}`:value||'TBD';}
+function weekdayLabel(day){if(day.weekday)return day.weekday;const match=String(day.date||'').match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);if(match){const d=new Date(Date.UTC(Number(match[1]),Number(match[2])-1,Number(match[3])));if(!Number.isNaN(d.getTime()))return d.toLocaleDateString('en-US',{weekday:'long',timeZone:'UTC'});}return'TBD';}
 
 function cellLabel(parent,x,y,w,h,value,style,scale){
   if(value===undefined||value===null||String(value)==='')return;
@@ -67,7 +68,7 @@ async function renderPages(payload){
   let pageNo=0,pageFrame=null,y=0,blocksOnPage=0;
   const startPage=(day,continuation=false)=>{
     pageNo++;pageFrame=figma.createFrame();pageFrame.name=`Schedule Page ${pageNo} · Day ${day.number}`;pageFrame.resize(PAGE_W,PAGE_H);pageFrame.fills=[{type:'SOLID',color:rgb(COLORS.white)}];pageFrame.clipsContent=true;pageFrame.x=(pageNo-1)*(PAGE_W+80);pageFrame.y=0;out.appendChild(pageFrame);
-    label(pageFrame,MARGIN,16,250,54,`DAY: ${day.weekday||''}\nDATE: ${dateLabel(day.date)}\nDAY: ${day.number} of ${payload.days.length}`,{size:11,bold:true,vertical:'CENTER'});
+    label(pageFrame,MARGIN,16,250,54,`DAY: ${weekdayLabel(day)}\nDATE: ${dateLabel(day.date)}\nDAY: ${day.number} of ${payload.days.length}`,{size:11,bold:true,vertical:'CENTER'});
     if(payload.info?.logoBytes){const logo=figma.createRectangle();logo.name='Project logo';logo.x=485;logo.y=22;logo.resize(230,42);logo.fills=[{type:'IMAGE',scaleMode:'FIT',imageHash:figma.createImage(new Uint8Array(payload.info.logoBytes)).hash}];pageFrame.appendChild(logo);}
     else label(pageFrame,350,18,500,48,payload.info?.title||'FILMBRAIN SHOOT SCHEDULE',{size:17,bold:true,align:'CENTER',vertical:'CENTER'});
     const imported=day.timingSource==='imported';

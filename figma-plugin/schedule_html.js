@@ -29,6 +29,18 @@
     return match ? `${Number(match[2])}/${Number(match[3])}/${match[1]}` : value || 'TBD';
   }
 
+  function weekdayLabel(day) {
+    if (day.weekday) return day.weekday;
+    const match = String(day.date || '').match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (match) {
+      const parsed = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+      if (!Number.isNaN(parsed.getTime())) {
+        return parsed.toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
+      }
+    }
+    return 'TBD';
+  }
+
   function duration(event) {
     const start = time(event.start);
     const end = time(event.end);
@@ -51,7 +63,7 @@
   const frameKey=(id)=>{const m=String(id||'').match(/^(\d+)-(\d+)/);return m?[Number(m[1]),Number(m[2])]:[Infinity,Infinity];};
   const sortFrames=(frames)=>[...(frames||[])].sort((a,b)=>{const ka=frameKey(a.id),kb=frameKey(b.id);return ka[0]-kb[0]||ka[1]-kb[1];});
   function sceneRows(scene, artwork) {
-    const frames = sortFrames(scene.frames);
+    const frames = scene.shotOrder ? [...(scene.frames || [])] : sortFrames(scene.frames);
     const requirements = [...(scene.requirements || []), ...frames.flatMap((frame) => frame.requirements || [])];
     const wardrobe = requirements.filter((item) => /wardrobe|costume|outfit|look/i.test(item));
     const changes = wardrobe.filter((item) => /wardrobe change/i.test(item));
@@ -92,7 +104,13 @@
         return label === 'SHOOT' ? band + (event.scenes || []).map((scene) => sceneRows(scene, artwork)).join('') : band;
       }
       if (event.kind === 'Company Move') {
-        return `<tr class="move"><td colspan="4">COMPANY MOVE · ${esc(event.location || 'LOCATION TBD')}</td><td>${duration(event)}</td><td>Move to next setup</td></tr>`;
+        const tr = event.travel;
+        const note = tr?.source === 'google_maps'
+          ? `GPS: ${esc(tr.durationText)}${tr.distanceText ? ` · ${esc(tr.distanceText)}` : ''} (${esc(tr.weekday)} ${esc(tr.departureTime)})`
+          : tr?.toAddress
+            ? `Move to ${esc(tr.toAddress)}`
+            : 'Move to next setup';
+        return `<tr class="move"><td colspan="4">COMPANY MOVE · ${esc(event.location || 'LOCATION TBD')}</td><td>${duration(event)}</td><td>${note}</td></tr>`;
       }
       if (['Lunch', 'Camera Wrap', 'Crew Out'].includes(event.kind)) {
         const clock = event.start === event.end ? time(event.start) : duration(event);
@@ -118,7 +136,7 @@
         : '';
       return `<section class="day-page">
         <header class="masthead">
-          <div class="meta">DAY: ${esc(day.weekday || 'TBD')}<br>DATE: ${esc(dateLabel(day.date))}<br>DAY: ${esc(day.number)} of ${days.length}</div>
+          <div class="meta">DAY: ${esc(weekdayLabel(day))}<br>DATE: ${esc(dateLabel(day.date))}<br>DAY: ${esc(day.number)} of ${days.length}</div>
           <div class="brand">${logo ? `<img src="${logo}" alt="Project logo">` : title}</div>
           <div class="meta right">${location}<br>${esc(info.address || '')}${info.hospital ? `<br>Nearest Hospital: ${esc(info.hospital)}` : ''}</div>
         </header>

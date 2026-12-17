@@ -89,7 +89,8 @@ async function testEmbeddedImageImport(){
     assert.strictEqual(scenes[0].frames[0].imageDataUrl,`data:image/png;base64,${Buffer.from('storyboard-image').toString('base64')}`);
     assert.strictEqual(scenes[0].frames[1].imageDataUrl,`data:image/png;base64,${Buffer.from('split-id-storyboard-image').toString('base64')}`);
     const imageSchedule=scheduleProduction(scenes,{startDate:'2026-12-07',crewCall:'07:00',skipWeekends:false});
-    assert.strictEqual(imageSchedule.days[0].events.find(event=>event.kind==='SHOOT').scenes[0].frames[1].imageDataUrl,scenes[0].frames[1].imageDataUrl);
+    const scheduledFrames=imageSchedule.days[0].events.find(event=>event.kind==='SHOOT').scenes[0].frames;
+    assert.strictEqual(scheduledFrames.find(f=>f.id==='1-2').imageDataUrl,scenes[0].frames[1].imageDataUrl);
     const imagePath=path.join(directory,'Storyboard_1-2.jpg');
     fs.writeFileSync(imagePath,Buffer.from('standalone-frame'));
     const imageText=await extractText(imagePath);

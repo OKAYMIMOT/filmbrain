@@ -45,9 +45,23 @@ const REQUIRED = { development: ['script', 'agency_brief'], 'pre-production': ['
 
 app.disableHardwareAcceleration();
 
+function clearSessionProjectData(database) {
+  for (const sql of [
+    'DELETE FROM elements',
+    'DELETE FROM scenes',
+    'DELETE FROM documents',
+    'DELETE FROM shoot_days',
+    'DELETE FROM board_panels',
+    "DELETE FROM settings WHERE key IN ('loose_board_panels', 'llm_undo_stack', 'google_sheet_id')"
+  ]) {
+    try { database.exec(sql); } catch {}
+  }
+}
+
 app.whenReady().then(async () => {
   db = await open(path.join(app.getPath('userData'), 'project.db'));
   for (const sql of ['ALTER TABLE scenes ADD COLUMN day_hint INTEGER','ALTER TABLE scenes ADD COLUMN frames TEXT','ALTER TABLE scenes ADD COLUMN requirements TEXT']) { try { db.exec(sql); } catch {} }
+  clearSessionProjectData(db);
   const win = new BrowserWindow({ width: 1280, height: 820, show:false, backgroundColor:'#f6f7f9', webPreferences: { preload: path.join(__dirname, 'preload.js') } });
   win.once('ready-to-show',()=>win.show());
   await win.loadFile(path.join(__dirname, '../renderer/index.html'));
@@ -189,7 +203,7 @@ ipcMain.handle('googleWriteSchedule', wrap(async ({days,info}={}) => {
 }));
 ipcMain.handle('ingest', wrap(async files => { const out = []; for (const f of files) { try { out.push({ file: f, ...await ingest(db, key(), f, hybrid) }); } catch (e) { out.push({ file: f, error: e.message }); } } return out; }));
 ipcMain.handle('docs', wrap(() => db.prepare('SELECT id,name,kind,stage,confidence,reasoning,summary,status,created FROM documents ORDER BY id DESC').all()));
-ipcMain.handle('clearDocs', wrap(() => { db.exec("DELETE FROM elements; DELETE FROM scenes; DELETE FROM documents; DELETE FROM shoot_days; DELETE FROM settings WHERE key='loose_board_panels';"); return true; }));
+ipcMain.handle('clearDocs', wrap(() => { clearSessionProjectData(db); return true; }));
 ipcMain.handle('getBoardPanels', wrap(() => {
   const loose = loadBoardPanels(db);
   const { compareScriptOrder } = require('./clip_matcher');
@@ -687,81 +701,6 @@ ipcMain.handle('addElement', wrap((sceneId, category, name) => db.prepare("INSER
 ipcMain.handle('getDict', wrap(() => setting('dict', { always: [], never: [] })));
 ipcMain.handle('setDict', wrap(dict => db.prepare("INSERT OR REPLACE INTO settings VALUES('dict',?)").run(JSON.stringify(dict)) && true));
 ipcMain.handle('history', wrap(() => db.prepare('SELECT * FROM history ORDER BY id DESC LIMIT 20').all()));
-ipcMain.handle('exportCsv', wrap(type => {
-  if (type === 'schedule') {
-    const days = loadDays();
-    const csv = row => row.map(v => `"${String(v??'').replace(/"/g,'""')}"`).join(',');
-    const lines = [];
-    for (const d of days) {
-      lines.push(csv([`DAY ${d.storyboardDay||d.number}`,d.date,`${d.type||'DAY'} SHOOT`,(d.locations||[]).join(' · '),'']));
-      lines.push(csv(['FRAMES','SCENE DESCRIPTION','CAST','TIMES','SCENE REQUIREMENTS']));
-      for(const e of d.events||[]) {
-        if(['Production Call','Breakfast RTS','General Crew Call','Lunch','Camera Wrap','Crew Out'].includes(e.kind)) lines.push(csv([e.kind,'','',e.start===e.end?e.start:`${e.start}–${e.end}`,'']));
-        else if(e.kind==='Company Move') lines.push(csv(['',`COMPANY MOVE · ${e.location}`,'',`${e.start}–${e.end}`,'Move to next setup']));
-        else if(e.kind==='SET'||e.kind==='SHOOT') {
-          lines.push(csv(['',`${e.location} · Scenes ${(e.sceneNumbers||[]).join(', ')}`,'',`${e.start}–${e.end}`,e.kind]));
-          if(e.kind==='SHOOT') for(const s of e.scenes||[]) lines.push(csv([(s.frames||[]).map(f=>`${f.id}${f.frame?` ${f.frame}`:''}`).join('\n')||s.number,`${s.number} · ${s.heading||''}`,(s.characters||[]).join('\n'),'',[...(s.requirements||[]),...(s.frames||[]).flatMap(f=>f.requirements||[])].join('\n')]));
-        }
-      }
-      lines.push('');
-    }
-    const out = path.join(app.getPath('documents'), 'FilmBrain_Schedule.csv');
-    fs.writeFileSync(out, lines.join('\n'));
-    return out;
-  }
-  const d = loadDays(), e = elsByScene(), est = estimate(d, e, proj());
-  const lines = ['Department,Item,Qty,Rate,Total'];
-  for (const l of est.lines) lines.push([`"${l.dept}"`, `"${l.item}"`, l.qty, l.rate, l.total].join(','));
-  const out = path.join(app.getPath('documents'), 'FilmBrain_Budget.csv');
-  fs.writeFileSync(out, lines.join('\n'));
-  return out;
-}));
-ipcMain.handle('exportScheduleXlsx', wrap(async info => {
-  const days=loadDays();
-  if(!days.length)throw new Error('Build a schedule before exporting the styled Excel workbook.');
-  const {buildScheduleWorkbook}=require('./schedule_xlsx');
-  const out=path.join(app.getPath('documents'),'FilmBrain_Shooting_Schedule.xlsx');
-  const buffer=await buildScheduleWorkbook(days,info||{});fs.writeFileSync(out,buffer);return out;
-}));
-ipcMain.handle('exportScheduleHtml', wrap(async info => {
-  const days=loadDays();
-  if(!days.length)throw new Error('Build a schedule before exporting.');
-  const {renderScheduleHtml}=require('../figma-plugin/schedule_html');
-  const {buildScheduleWorkbook}=require('./schedule_xlsx');
-  const {canceled,filePath}=await dialog.showSaveDialog({
-    title:'Export FilmBrain schedule (HTML, PDF, XLSX)',
-    defaultPath:path.join(app.getPath('documents'),'FilmBrain_Shooting_Schedule.html'),
-    filters:[{name:'HTML schedule',extensions:['html']}],
-  });
-  if(canceled)return {canceled:true};
-  if(!filePath)throw new Error('Could not choose a destination for the schedule.');
-  const base=filePath.replace(/\.(html?|pdf|xlsx)$/i,'');
-  const htmlPath=`${base}.html`, pdfPath=`${base}.pdf`, xlsxPath=`${base}.xlsx`;
-  const html=renderScheduleHtml(days,info||{});
-  fs.writeFileSync(htmlPath,html,'utf8');
-  const buffer=await buildScheduleWorkbook(days,info||{});
-  fs.writeFileSync(xlsxPath,buffer);
-  const win=new BrowserWindow({show:false,width:1100,height:850});
-  try{
-    await win.loadFile(htmlPath);
-    await win.webContents.executeJavaScript('Promise.all([document.fonts.ready,...Array.from(document.images).map(i=>i.complete?Promise.resolve():new Promise(r=>{i.onload=r;i.onerror=r;}))])');
-    const pdf=await win.webContents.printToPDF({pageSize:'Letter',landscape:true,printBackground:true,preferCSSPageSize:true});
-    fs.writeFileSync(pdfPath,pdf);
-  }finally{win.destroy();}
-  return {filePath:htmlPath,pdfPath,xlsxPath};
-}));
-ipcMain.handle('exportSchedulePdf', wrap(async info => {
-  const days=loadDays();
-  if(!days.length)throw new Error('Build a schedule before exporting the PDF schedule.');
-  const {renderScheduleHtml}=require('../figma-plugin/schedule_html');
-  const html=renderScheduleHtml(days,info||{}),window=new BrowserWindow({show:false,width:1100,height:850});
-  try{
-    await window.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent(html));
-    await window.webContents.executeJavaScript('Promise.all([document.fonts.ready,...Array.from(document.images).map(i=>i.complete?Promise.resolve():new Promise(r=>{i.onload=r;i.onerror=r;}))])');
-    const pdf=await window.webContents.printToPDF({pageSize:'Letter',landscape:true,printBackground:true,preferCSSPageSize:true});
-    const out=path.join(app.getPath('documents'),'FilmBrain_Shooting_Schedule.pdf');fs.writeFileSync(out,pdf);return out;
-  }finally{window.destroy();}
-}));
 ipcMain.handle('stage', wrap(() => {
   const have = new Set(db.prepare("SELECT kind FROM documents WHERE status='approved'").all().map(r => r.kind));
   const rows = STAGES.map(s => ({ stage: s, required: REQUIRED[s].map(k => ({ kind: k, have: have.has(k) })) }));
@@ -992,125 +931,12 @@ const loadScenes = () => db.prepare("SELECT s.*,d.kind source_kind,d.name source
   db.exec('DELETE FROM shoot_days'); const ins = db.prepare('INSERT INTO shoot_days(number,date,json) VALUES(?,?,?)');
   db.transaction(() => r.days.forEach(d => ins.run(d.number, d.date, JSON.stringify(d))))();
   db.prepare('INSERT INTO history(action,detail) VALUES(?,?)').run('schedule', `${r.days.length} days, ${r.warnings.length} warnings`); return r; }));
-ipcMain.handle('callsheet', wrap(async (num, info) => { db_ready(); const row = db.prepare('SELECT json FROM shoot_days WHERE number=?').get(num); if (!row) throw new Error('Day not found.');
-  const day = JSON.parse(row.json), sun = (info.lat != null && info.lon != null) ? sunTimes(new Date(day.date + 'T00:00:00Z'), info.lat, info.lon) : null;
-  const weather = await fetchWeather(day.date, info.lat, info.lon);
-  const html = callSheetHTML(day, loadScenes(), { ...info, weather, totalDays:loadDays().length }, sun), w = new BrowserWindow({ show: false });
-  await w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)); const pdf = await w.webContents.printToPDF({ pageSize: 'Letter',landscape:true,printBackground:true,margins:{top:0.27,bottom:0.27,left:0.27,right:0.27} }); w.destroy();
-  const out = path.join(app.getPath('documents'), `CallSheet_Day${num}_${day.date}.pdf`); fs.writeFileSync(out, pdf); return out; }));
-
-// ---- Phases 4-7 (no-plugin parts): budget, compliance, revisions, shot lists ----
+// ---- Modular IPC handlers: exports, reports, notes, risks & local LLM ----
 const proj = () => ({ hours: setting('hours', 10), region: setting('region', 'LA'), overrides: setting('overrides', {}) });
-const { estimate, whatIfCut } = require('./budget'), { checklist } = require('./compliance'), { diffScenes, revisionColor } = require('./revisions'), { shotList } = require('./shotlist');
 const loadDays = () => { db_ready(); return db.prepare('SELECT json FROM shoot_days ORDER BY number').all().map(r => JSON.parse(r.json)); };
 const elsByScene = () => { const m = {}; for (const e of db.prepare("SELECT e.*, s.number sn FROM elements e JOIN scenes s ON s.id=e.scene_id WHERE e.status!='rejected'").all()) (m[e.sn] ||= []).push(e); return m; };
-ipcMain.handle('budget', wrap((cut, crewScale = 1) => { const d = loadDays(); if (!d.length) throw new Error('Build a schedule first.'); const e = elsByScene(), p = { ...proj(), crewScale: Number(crewScale) || 1 }; return { est: estimate(d, e, p), cut: cut?.length ? whatIfCut(d, e, cut, p) : null }; }));
-ipcMain.handle('compliance', wrap(() => checklist(loadScenes(), db.prepare('SELECT * FROM elements').all(), loadDays())));
-ipcMain.handle('shotlist', wrap(() => { const els = db.prepare('SELECT * FROM elements').all(); return loadScenes().flatMap(s => shotList(s, els)); }));
-ipcMain.handle('revdiff', wrap((oldId, newId) => { const q = db.prepare('SELECT * FROM scenes WHERE doc_id=?'); const n = db.prepare("SELECT COUNT(*) c FROM documents WHERE kind='script' AND status='approved'").get().c;
-  return { ...diffScenes(q.all(oldId), q.all(newId), loadDays()), color: revisionColor(n - 1) }; }));
-ipcMain.handle('setProject', wrap(p => { const s = db.prepare('INSERT OR REPLACE INTO settings VALUES(?,?)'); for (const k of ['hours', 'region', 'overrides']) if (p[k] != null) s.run(k, JSON.stringify(p[k])); return true; }));
-ipcMain.handle('ratecard', wrap(() => { const rc = require('./ratecard'), p = proj(), c = rc.crewDay(p.hours, p.region, p.overrides); return { project: p, regions: rc.REGION_LIST, missing: rc.NOT_RESEARCHED, rows: rc.rows(p.region).map(e => ({ ...e, day: c[e.role] })) }; }));
-
-// ---- AD Prep Notes-to-Schedule & Prep Radar ----
-const { parseNotes, previewNoteChanges } = require('./notes');
-const { analyzeRisks } = require('./risk');
-ipcMain.handle('risks', wrap(() => analyzeRisks({
-  days: loadDays(),
-  scenes: loadScenes(),
-  elements: db.prepare('SELECT * FROM elements').all(),
-  docs: db.prepare('SELECT id,kind,status FROM documents').all()
-})));
-ipcMain.handle('previewNotes', wrap(text => {
-  const days = loadDays();
-  if (!days.length) throw new Error('Build a schedule first before applying notes.');
-  return previewNoteChanges(parseNotes(text), days, loadScenes());
-}));
-ipcMain.handle('applyNotes', wrap(({ proposedDays, addedElements }) => {
-  db_ready();
-  db.exec('DELETE FROM shoot_days');
-  const ins = db.prepare('INSERT INTO shoot_days(number,date,json) VALUES(?,?,?)');
-  db.transaction(() => proposedDays.forEach(d => ins.run(d.number, d.date, JSON.stringify(d))))();
-  if (addedElements?.length) {
-    const scRows = db.prepare("SELECT id, number FROM scenes WHERE doc_id IN (SELECT id FROM documents WHERE kind='script' AND status='approved')").all();
-    const scId = new Map(scRows.map(r => [String(r.number).toUpperCase(), r.id]));
-    const insEl = db.prepare("INSERT INTO elements(scene_id,category,name,note,status) VALUES(?,'props',?,'From AD prep notes','proposed')");
-    db.transaction(() => addedElements.forEach(e => { const sid = scId.get(String(e.scene).toUpperCase()); if (sid) insEl.run(sid, e.name); }))();
-  }
-  db.prepare('INSERT INTO history(action,detail) VALUES(?,?)').run('applyNotes', `${proposedDays.length} days updated`);
-  return true;
-}));
-
-// ---- Local LLM Schedule Direction ----
-const localLlm = require('./local_llm');
-ipcMain.handle('llmStatus', wrap(() => localLlm.getModelStatus(app.getPath('userData'))));
-ipcMain.handle('llmDownload', wrap(async event => {
-  const modelPath = await localLlm.downloadDefaultModel(app.getPath('userData'), progress => {
-    try { event.sender.send('llmDownloadProgress', progress); } catch {}
-  });
-  return { installed: true, modelPath };
-}));
-ipcMain.handle('llmEditSchedule', wrap(async ({ instruction, info } = {}) => {
-  db_ready();
-  const days = loadDays();
-  if (!days.length) throw new Error('Build a schedule first before giving AI directions.');
-  const trimmed = String(instruction || '').trim();
-  if (!trimmed) throw new Error('Enter an instruction first.');
-  const llmUndoStack = loadUndoStack(db);
-  if (/^(?:undo|change\s+it\s+back|revert(?:\s+it)?|go\s+back)$/i.test(trimmed)) {
-    if (!llmUndoStack.length) {
-      return { summary: 'Nothing to undo yet.', applied: [], days, info: info || {} };
-    }
-    const prev = llmUndoStack.pop();
-    saveUndoStack(db, llmUndoStack);
-    db.exec('DELETE FROM shoot_days');
-    const ins = db.prepare('INSERT INTO shoot_days(number,date,json) VALUES(?,?,?)');
-    db.transaction(() => prev.days.forEach(d => ins.run(d.number, d.date || '', JSON.stringify(d))))();
-    db.prepare('INSERT INTO history(action,detail) VALUES(?,?)').run('llmUndo', 'Reverted last schedule change');
-    return { summary: 'Reverted the last schedule change.', applied: ['Reverted last change'], days: prev.days, info: prev.info };
-  }
-  const snapshot = { days: JSON.parse(JSON.stringify(days)), info: { ...(info || {}) } };
-  const { summary, actions } = await localLlm.interpretScheduleInstruction(
-    app.getPath('userData'),
-    instruction,
-    days,
-    info || {}
-  );
-  const prevByDay = new Map(days.map(d => [d.number, (d.scenes || []).map(s => typeof s === 'object' && s ? String(s.number ?? s.scene ?? '') : String(s ?? ''))]));
-  const edited = localLlm.applyScheduleEdits(days, info || {}, actions);
-  const { recalculateDayEvents } = require('./production_scheduler');
-  const els = elsByScene();
-  const scMap = new Map(loadScenes().map(s => [String(s.number), s]));
-  edited.days.forEach(d => {
-    const sceneNums = (d.scenes || []).map(s => typeof s === 'object' && s ? String(s.number ?? s.scene ?? '') : String(s ?? '')).filter(Boolean);
-    const sceneObjs = sceneNums.map(n => scMap.get(n) || { number: n }).filter(Boolean);
-    if (sceneObjs.length) {
-      d.locations = [...new Set(sceneObjs.map(s => String(s.location || '').trim()).filter(Boolean))];
-    }
-    const prevOrder = prevByDay.get(d.number);
-    const sameOrder = prevOrder && prevOrder.length === sceneNums.length && sceneNums.every((n, i) => prevOrder[i] === n);
-    if (!(sameOrder && d.timing) && sceneObjs.length) {
-      d.timing = estimateDayTiming(sceneObjs, els);
-    }
-    if (!sameOrder && Array.isArray(d.events) && d.events.length && sceneNums.length) {
-      const richByNum = new Map();
-      for (const ev of d.events) {
-        for (const s of (ev.scenes || [])) {
-          const k = String(s?.number ?? s?.scene ?? '');
-          if (k && !richByNum.has(k)) richByNum.set(k, s);
-        }
-      }
-      d.events = recalculateDayEvents(d, sceneObjs, richByNum);
-    }
-  });
-  if (edited.applied && edited.applied.length) {
-    llmUndoStack.push(snapshot);
-    if (llmUndoStack.length > 20) llmUndoStack.shift();
-    saveUndoStack(db, llmUndoStack);
-  }
-  db.exec('DELETE FROM shoot_days');
-  const ins = db.prepare('INSERT INTO shoot_days(number,date,json) VALUES(?,?,?)');
-  db.transaction(() => edited.days.forEach(d => ins.run(d.number, d.date || '', JSON.stringify(d))))();
-  db.prepare('INSERT INTO history(action,detail) VALUES(?,?)').run('llmEdit', summary);
-  return { summary, applied: edited.applied, days: edited.days, info: edited.info };
-}));
+const { registerExportHandlers } = require('./ipc/exports');
+const { registerReportsAndLlmHandlers } = require('./ipc/reports_and_llm');
+const ipcCtx = { ipcMain, app, BrowserWindow, dialog, wrap, getDb: () => db, db_ready, loadDays, loadScenes, elsByScene, proj };
+registerExportHandlers(ipcCtx);
+registerReportsAndLlmHandlers(ipcCtx);

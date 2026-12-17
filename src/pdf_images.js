@@ -83,10 +83,18 @@ async function extractPageImages(page) {
       if (!name.startsWith('img_') || seen.has(name)) continue;
       seen.add(name);
       const img = await new Promise((resolve) => {
+        let settled = false;
+        const done = (val) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(val);
+        };
+        const timer = setTimeout(() => done(null), 1500);
         try {
-          page.objs.get(name, resolve);
+          page.objs.get(name, done);
         } catch {
-          resolve(null);
+          done(null);
         }
       });
       const dataUrl = imageObjectToDataUrl(img);

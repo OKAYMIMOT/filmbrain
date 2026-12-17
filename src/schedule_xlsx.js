@@ -80,7 +80,7 @@ function makeDay(day,info,total){
       const band=rows.length+1;add(['','','','',range(e.start,e.end),'SHOOT'],[5,5,5,5,17,6],[`A${band}:D${band}`]);styleRows[band-1].height=18;
       for(const s of e.scenes||[]){
         const frameKey=id=>{const m=String(id||'').match(/^(\d+)-(\d+)/);return m?[Number(m[1]),Number(m[2])]:[Infinity,Infinity]};
-        const fr=[...(s.frames||[])].sort((a,b)=>{const ka=frameKey(a.id),kb=frameKey(b.id);return ka[0]-kb[0]||ka[1]-kb[1]}),frameText=fr.map(f=>f.id||'').filter(Boolean).join('\n')||String(s.number||'');
+        const fr=s.shotOrder?[...(s.frames||[])]:[...(s.frames||[])].sort((a,b)=>{const ka=frameKey(a.id),kb=frameKey(b.id);return ka[0]-kb[0]||ka[1]-kb[1]}),frameText=fr.map(f=>f.id||'').filter(Boolean).join('\n')||String(s.number||'');
         const desc=[s.heading||`Scene ${s.number||''}`,...fr.map(f=>f.description||f.frame).filter(v=>v&&v!==s.heading)].join('\n');
         const req=[...(s.requirements||[]),...fr.flatMap(f=>f.requirements||[])];
         const wardrobe=req.filter(x=>/wardrobe|costume|outfit|look/i.test(x));
@@ -114,7 +114,9 @@ function makeDay(day,info,total){
       activeSet=null;continue;
     }
     if(e.kind==='Company Move'){
-      const n=rows.length+1;add([`COMPANY MOVE · ${e.location||''}`,'','','',range(e.start,e.end),'Move to next setup'],[4,4,4,4,16,4],['A'+n+':D'+n]);continue;
+      const tr=e.travel;
+      const moveNote=tr?.source==='google_maps'?`GPS: ${tr.durationText}${tr.distanceText?` · ${tr.distanceText}`:''} (${tr.weekday} ${tr.departureTime})`:(tr?.toAddress?`Move to ${tr.toAddress}`:'Move to next setup');
+      const n=rows.length+1;add([`COMPANY MOVE · ${e.location||''}`,'','','',range(e.start,e.end),moveNote],[4,4,4,4,16,4],['A'+n+':D'+n]);continue;
     }
     if(e.kind==='Lunch')add(['','','','',e.start===e.end?hm(e.start):range(e.start,e.end),e.kind],[20,20,20,20,18,19]);
     else if(['Camera Wrap','Crew Out'].includes(e.kind))add(['','','','',e.start===e.end?hm(e.start):range(e.start,e.end),e.kind],[0,0,0,0,7,12]);
