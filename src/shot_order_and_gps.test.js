@@ -6,9 +6,11 @@ const {
   extractLocationAddresses,
   resolveAddressForLocation,
   computeDepartureTimestamp,
+  testGoogleMapsApiKey,
   applyGpsTravelTimesToDays,
 } = require('./travel_time');
 const { renderScheduleHtml } = require('../figma-plugin/schedule_html');
+const { makeRows } = require('./google');
 const { classifyFrameShotSizesWithGemini } = require('./vision_matcher');
 
 (async () => {
@@ -209,6 +211,83 @@ const { classifyFrameShotSizesWithGemini } = require('./vision_matcher');
   const noKeyRes = await applyGpsTravelTimesToDays(noKeySched.days, addrMap, { apiKey: '' });
   assert.strictEqual(noKeyRes.days[0].events.find((e) => e.kind === 'Company Move').travel.source, 'addresses_only');
   assert.ok(noKeyRes.warnings.some((w) => w.includes('Google Maps API key')));
+
+  // 9. Scene-level tie-breaking: pure-Wide scene places before mixed Wide+CU scene in wide-to-tight;
+  //    pure-CU scene places before mixed Wide+CU scene in tight-to-wide, and Gemini shotSizeRank is honored!
+  const mixedScenes = [
+    {
+      number: '10',
+      heading: 'INT. STUDIO - DAY',
+      location: 'STUDIO',
+      tod: 'DAY',
+      day_hint: 1,
+      frames: [
+        { id: '10-1', description: 'Hero walks in', shotSizeRank: 2, shotType: 'WS' },
+        { id: '10-2', description: 'Hero reacts', shotSizeRank: 6, shotType: 'CU' },
+      ],
+    },
+    {
+      number: '11',
+      heading: 'INT. STUDIO - DAY',
+      location: 'STUDIO',
+      tod: 'DAY',
+      day_hint: 1,
+      frames: [
+        { id: '11-1', description: 'Full room master', shotSizeRank: 2, shotType: 'WS' },
+        { id: '11-2', description: 'Head-to-toe dolly wide' },
+      ],
+    },
+    {
+      number: '12',
+      heading: 'INT. STUDIO - DAY',
+      location: 'STUDIO',
+      tod: 'DAY',
+      day_hint: 1,
+      frames: [
+        { id: '12-1', description: 'Product hero shot' },
+        { id: '12-2', description: 'Logo insert tabletop' },
+      ],
+    },
+  ];
+  const mixedWide = scheduleProduction(mixedScenes, { startDate: '2026-12-14', crewCall: '07:00', shotOrder: 'wide-to-tight' });
+  const mixedTight = scheduleProduction(mixedScenes, { startDate: '2026-12-14', crewCall: '07:00', shotOrder: 'tight-to-wide' });
+  assert.deepStrictEqual(
+    mixedWide.days[0].events.find((e) => e.kind === 'SHOOT').scenes.map((s) => s.number),
+    ['11', '10', '12'],
+    'Wide-to-Tight should place pure-Wide scene (11) before mixed Wide+CU (10) before pure-CU/Insert (12)'
+  );
+  assert.deepStrictEqual(
+    mixedTight.days[0].events.find((e) => e.kind === 'SHOOT').scenes.map((s) => s.number),
+    ['12', '10', '11'],
+    'Tight-to-Wide should place pure-Insert/CU scene (12) before mixed (10) before pure-Wide (11)'
+  );
+
+  // 10. Google Sheets makeRows preserves Wide-to-Tight / Tight-to-Wide frame order (does not re-sort by ID)
+  const sheetRowsTight = makeRows(invSched.days[0], { title: 'Test' }, 1);
+  const firstSceneRowIdx = sheetRowsTight.styles.indexOf('scene');
+  assert.strictEqual(
+    sheetRowsTight.rows[firstSceneRowIdx][0],
+    '1-1\n1-2\n1-4\n1-3',
+    'Google Sheets export should preserve Tight-to-Wide frame order'
+  );
+  const sheetRowsWide = makeRows(defaultSched.days[0], { title: 'Test' }, 1);
+  const firstWideRowIdx = sheetRowsWide.styles.indexOf('scene');
+  assert.strictEqual(
+    sheetRowsWide.rows[firstWideRowIdx][0],
+    '1-3\n1-4\n1-2\n1-1',
+    'Google Sheets export should preserve Wide-to-Tight frame order'
+  );
+
+  // 11. testGoogleMapsApiKey returns clear diagnostics for OK and REQUEST_DENIED
+  const testOk = await testGoogleMapsApiKey('GOOD_KEY', mockFetch);
+  assert.strictEqual(testOk.ok, true);
+  assert.strictEqual(testOk.sampleDistance, '11.2 mi');
+  const testDenied = await testGoogleMapsApiKey('BAD_KEY', async () => ({
+    ok: true,
+    json: async () => ({ status: 'REQUEST_DENIED', error_message: 'You must enable Billing on the Google Cloud Project' }),
+  }));
+  assert.strictEqual(testDenied.ok, false);
+  assert.ok(testDenied.reason.toLowerCase().includes('billing'));
 
   console.log('Shot-size ordering and Google Maps GPS travel time OK');
 })();

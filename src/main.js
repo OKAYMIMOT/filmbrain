@@ -12,34 +12,25 @@ let db; const key = () => {
   if (v.startsWith('enc:') && safeStorage.isEncryptionAvailable()) return safeStorage.decryptString(Buffer.from(v.slice(4), 'base64'));
   return v;
 };
-const geminiKey = () => {
-  if (process.env.GEMINI_API_KEY) return process.env.GEMINI_API_KEY;
+const readEnvLocal = (name) => {
   try {
     const envPath = path.join(__dirname, '..', '.env.local');
     if (fs.existsSync(envPath)) {
-      const m = fs.readFileSync(envPath, 'utf8').match(/^\s*GEMINI_API_KEY\s*=\s*(.+)\s*$/m);
+      const re = new RegExp(`^\\s*${name}\\s*=\\s*(.+)\\s*$`, 'm');
+      const m = fs.readFileSync(envPath, 'utf8').match(re);
       if (m && m[1]) return m[1].trim().replace(/^['"]|['"]$/g, '');
     }
   } catch {}
-  const v = db.prepare("SELECT value FROM settings WHERE key='gemini_api_key'").get()?.value;
+  return '';
+};
+const readEncryptedSetting = (k) => {
+  const v = db.prepare('SELECT value FROM settings WHERE key=?').get(k)?.value;
   if (!v) return undefined;
   if (v.startsWith('enc:') && safeStorage.isEncryptionAvailable()) return safeStorage.decryptString(Buffer.from(v.slice(4), 'base64'));
   return v;
 };
-const googleMapsKey = () => {
-  if (process.env.GOOGLE_MAPS_API_KEY) return process.env.GOOGLE_MAPS_API_KEY;
-  try {
-    const envPath = path.join(__dirname, '..', '.env.local');
-    if (fs.existsSync(envPath)) {
-      const m = fs.readFileSync(envPath, 'utf8').match(/^\s*GOOGLE_MAPS_API_KEY\s*=\s*(.+)\s*$/m);
-      if (m && m[1]) return m[1].trim().replace(/^['"]|['"]$/g, '');
-    }
-  } catch {}
-  const v = db.prepare("SELECT value FROM settings WHERE key='google_maps_api_key'").get()?.value;
-  if (!v) return undefined;
-  if (v.startsWith('enc:') && safeStorage.isEncryptionAvailable()) return safeStorage.decryptString(Buffer.from(v.slice(4), 'base64'));
-  return v;
-};
+const geminiKey = () => process.env.GEMINI_API_KEY || readEnvLocal('GEMINI_API_KEY') || readEncryptedSetting('gemini_api_key');
+const googleMapsKey = () => process.env.GOOGLE_MAPS_API_KEY || readEnvLocal('GOOGLE_MAPS_API_KEY') || readEncryptedSetting('google_maps_api_key');
 const STAGES = ['development', 'pre-production', 'production', 'wrap'];
 const REQUIRED = { development: ['script', 'agency_brief'], 'pre-production': ['storyboard', 'cast_list', 'location_info', 'permit', 'insurance', 'schedule'], production: ['call_sheet'], wrap: [] };
 
@@ -96,6 +87,19 @@ ipcMain.handle('setGoogleMapsKey', wrap(k => {
   return { configured: true };
 }));
 ipcMain.handle('googleMapsKeyStatus', wrap(() => ({ configured: !!googleMapsKey() })));
+ipcMain.handle('testGoogleMapsKey', wrap(async (candidateKey) => {
+  const { testGoogleMapsApiKey } = require('./travel_time');
+  const k = String(candidateKey || '').trim() || googleMapsKey() || '';
+  return await testGoogleMapsApiKey(k);
+}));
+ipcMain.handle('openExternalUrl', wrap(async (rawUrl) => {
+  const u = new URL(String(rawUrl || ''));
+  if (!['https:'].includes(u.protocol) || !['console.cloud.google.com', 'docs.google.com', 'developers.google.com'].includes(u.hostname)) {
+    throw new Error('Unsupported external link.');
+  }
+  await shell.openExternal(u.toString());
+  return true;
+}));
 ipcMain.handle('getShotOrder', wrap(() => {
   const { normalizeShotOrder } = require('./shot_order');
   return { shotOrder: normalizeShotOrder(setting('shot_order', 'wide-to-tight')) };
@@ -165,9 +169,9 @@ ipcMain.handle('setShotOrder', wrap(async order => {
   }
   return { shotOrder, days };
 }));
-// Desktop OAuth clients are public identifiers; never put a client secret in this app.
-const googleClientId = () => process.env.FILMBRAIN_GOOGLE_CLIENT_ID || '820418244904-40ppqip1tdkhcsvfh2t4rh820dljkv0t.apps.googleusercontent.com';
-const googleClientSecret = () => process.env.FILMBRAIN_GOOGLE_CLIENT_SECRET || setting('google_client_secret', '');
+const DEFAULT_GOOGLE_CLIENT_ID = '820418244904-40ppqip1tdkhcsvfh2t4rh820dljkv0t.apps.googleusercontent.com';
+const googleClientId = () => process.env.FILMBRAIN_GOOGLE_CLIENT_ID || readEnvLocal('FILMBRAIN_GOOGLE_CLIENT_ID') || readEncryptedSetting('google_client_id') || DEFAULT_GOOGLE_CLIENT_ID;
+const googleClientSecret = () => process.env.FILMBRAIN_GOOGLE_CLIENT_SECRET || readEnvLocal('FILMBRAIN_GOOGLE_CLIENT_SECRET') || readEncryptedSetting('google_client_secret') || '';
 const saveGoogleAuth = auth => {
   if (!safeStorage.isEncryptionAvailable()) throw new Error('Secure token storage is unavailable on this device.');
   db.prepare("INSERT OR REPLACE INTO settings VALUES('google_auth',?)").run('enc:' + safeStorage.encryptString(JSON.stringify(auth)).toString('base64'));
@@ -178,7 +182,36 @@ const readGoogleAuth = () => {
   if (!v.startsWith('enc:') || !safeStorage.isEncryptionAvailable()) throw new Error('Saved Google sign-in cannot be securely read on this device. Reconnect Google Sheets.');
   return JSON.parse(safeStorage.decryptString(Buffer.from(v.slice(4),'base64')));
 };
-ipcMain.handle('googleStatus', wrap(() => ({ connected:!!readGoogleAuth(), configured:!!googleClientId() })));
+ipcMain.handle('googleStatus', wrap(() => {
+  const cid = googleClientId();
+  const hasSecret = !!googleClientSecret();
+  return {
+    connected: !!readGoogleAuth(),
+    configured: !!cid,
+    hasSecret,
+    usingCustomClient: cid !== DEFAULT_GOOGLE_CLIENT_ID,
+    clientIdPreview: cid ? `${cid.slice(0, 14)}…${cid.slice(-18)}` : '',
+  };
+}));
+ipcMain.handle('setGoogleOAuthConfig', wrap(({ clientId, clientSecret } = {}) => {
+  const cid = String(clientId || '').trim();
+  const csec = String(clientSecret || '').trim();
+  if (cid) {
+    db.prepare("INSERT OR REPLACE INTO settings VALUES('google_client_id',?)").run(cid);
+  } else if (clientId !== undefined) {
+    db.prepare("DELETE FROM settings WHERE key='google_client_id'").run();
+  }
+  if (csec) {
+    const enc = safeStorage.isEncryptionAvailable() ? 'enc:' + safeStorage.encryptString(csec).toString('base64') : csec;
+    db.prepare("INSERT OR REPLACE INTO settings VALUES('google_client_secret',?)").run(enc);
+  } else if (clientSecret !== undefined) {
+    db.prepare("DELETE FROM settings WHERE key='google_client_secret'").run();
+  }
+  return {
+    configured: !!googleClientId(),
+    hasSecret: !!googleClientSecret(),
+  };
+}));
 ipcMain.handle('googleConnect', wrap(async () => {
   const auth = await google.connect(googleClientId(), url => shell.openExternal(url), googleClientSecret());
   if (!auth.refresh_token) throw new Error('Google did not return an offline refresh token. Disconnect FilmBrain in your Google Account settings, then connect again.');

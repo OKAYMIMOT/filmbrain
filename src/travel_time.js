@@ -301,11 +301,62 @@ async function applyGpsTravelTimesToDays(days, addressMap, { apiKey, fetchImpl =
   return { days, warnings };
 }
 
+async function testGoogleMapsApiKey(apiKey, fetchImpl = globalThis.fetch) {
+  const key = String(apiKey || '').trim();
+  if (!key) return { ok: false, status: 'MISSING_KEY', reason: 'Paste a Google Maps API key first.' };
+  if (typeof fetchImpl !== 'function') return { ok: false, status: 'NO_FETCH', reason: 'Network request is unavailable in this environment.' };
+
+  const url =
+    'https://maps.googleapis.com/maps/api/distancematrix/json?' +
+    new URLSearchParams({
+      origins: 'Burbank, CA',
+      destinations: 'Hollywood, CA',
+      mode: 'driving',
+      key,
+    }).toString();
+
+  try {
+    const res = await fetchImpl(url);
+    if (!res || !res.ok) {
+      return { ok: false, status: `HTTP_${res?.status || 0}`, reason: `Google Maps returned HTTP ${res?.status || 'error'}. Check your internet connection.` };
+    }
+    const data = await res.json();
+    if (data?.status === 'OK') {
+      const el = data?.rows?.[0]?.elements?.[0];
+      if (el?.status === 'OK') {
+        return {
+          ok: true,
+          status: 'OK',
+          sampleDuration: el.duration?.text || '',
+          sampleDistance: el.distance?.text || '',
+        };
+      }
+    }
+    const rawMsg = data?.error_message || '';
+    if (data?.status === 'REQUEST_DENIED') {
+      if (/billing/i.test(rawMsg)) {
+        return { ok: false, status: 'REQUEST_DENIED', reason: 'Google Cloud billing needs to be enabled on this project (Google gives $200/month free credit).' };
+      }
+      if (/not authorized|not activated|enable/i.test(rawMsg)) {
+        return { ok: false, status: 'REQUEST_DENIED', reason: 'Enable the "Distance Matrix API" in Google Cloud Console for this key.' };
+      }
+      return { ok: false, status: 'REQUEST_DENIED', reason: rawMsg || 'API key was rejected by Google Maps. Double-check the key and make sure Distance Matrix API is enabled.' };
+    }
+    if (data?.status === 'OVER_QUERY_LIMIT') {
+      return { ok: false, status: 'OVER_QUERY_LIMIT', reason: 'Google Maps quota reached. Check billing/quota in Google Cloud Console.' };
+    }
+    return { ok: false, status: data?.status || 'UNKNOWN', reason: rawMsg || `Google Maps returned status: ${data?.status || 'unknown'}` };
+  } catch (err) {
+    return { ok: false, status: 'NETWORK_ERROR', reason: `Could not reach Google Maps: ${err.message}` };
+  }
+}
+
 module.exports = {
   extractLocationAddresses,
   resolveAddressForLocation,
   computeDepartureTimestamp,
   buildGoogleMapsUrl,
   fetchGoogleMapsTravelTime,
+  testGoogleMapsApiKey,
   applyGpsTravelTimesToDays,
 };
