@@ -77,9 +77,13 @@ function recalculateDayEvents(day, sceneObjs, richByNum = new Map(), o = {}) {
   };
 
   let companyMoves = 0;
+  const lunchAfterLoc = day.lunchAfterLocation ? String(day.lunchAfterLocation).trim().toUpperCase() : '';
+  const hasExplicitLunch = !!lunchAfterLoc;
   for (const [gi, g] of groups.entries()) {
-    g.scenes = applyShotOrderToScenes(g.scenes, shotOrder);
-    lunchIfDue();
+    if (!o.preserveOrder && !day.manualOrder) {
+      g.scenes = applyShotOrderToScenes(g.scenes, shotOrder);
+    }
+    if (!hasExplicitLunch) lunchIfDue();
     if (gi && groups[gi - 1].location.toUpperCase() !== g.location.toUpperCase()) {
       events.push({ kind: 'Company Move', start: clock, end: plus(clock, 30), location: g.location });
       clock = plus(clock, 30);
@@ -113,7 +117,14 @@ function recalculateDayEvents(day, sceneObjs, richByNum = new Map(), o = {}) {
       sceneNumbers: updatedScenes.map((s) => s.number),
       scenes: updatedScenes,
     });
-    lunchIfDue();
+    if (hasExplicitLunch && !lunch && g.location.toUpperCase() === lunchAfterLoc) {
+      events.push({ kind: 'Lunch', start: clock, end: plus(clock, 60) });
+      elapsed += 60;
+      clock = plus(clock, 60);
+      lunch = true;
+    } else if (!hasExplicitLunch) {
+      lunchIfDue();
+    }
   }
 
   if (!lunch && elapsed >= 270) {

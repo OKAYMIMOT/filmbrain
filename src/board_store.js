@@ -57,10 +57,54 @@ function loadUndoStack(db) {
   }
 }
 
+function stripHeavyMediaFromSnapshot(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return snapshot;
+  const days = Array.isArray(snapshot.days)
+    ? snapshot.days.map((d) => {
+        if (!d || typeof d !== 'object') return d;
+        const nextDay = { ...d };
+        if (Array.isArray(d.events)) {
+          nextDay.events = d.events.map((ev) => {
+            if (!ev || typeof ev !== 'object') return ev;
+            const nextEv = { ...ev };
+            if (Array.isArray(ev.scenes)) {
+              nextEv.scenes = ev.scenes.map((sc) => {
+                if (!sc || typeof sc !== 'object') return sc;
+                const nextSc = { ...sc };
+                if (Array.isArray(sc.frames)) {
+                  nextSc.frames = sc.frames.map((fr) => {
+                    if (!fr || typeof fr !== 'object') return fr;
+                    const { imageDataUrl, dataUrl, ...rest } = fr;
+                    return rest;
+                  });
+                }
+                return nextSc;
+              });
+            }
+            return nextEv;
+          });
+        }
+        return nextDay;
+      })
+    : [];
+  return { ...snapshot, days };
+}
+
 function saveUndoStack(db, stack) {
-  db.prepare("INSERT OR REPLACE INTO settings(key, value) VALUES('llm_undo_stack', ?)").run(
-    JSON.stringify((stack || []).slice(-20))
-  );
+  const trimmed = (stack || []).slice(-10).map(stripHeavyMediaFromSnapshot);
+  while (trimmed.length > 0) {
+    try {
+      const json = JSON.stringify(trimmed);
+      if (json.length <= 8_000_000) {
+        db.prepare("INSERT OR REPLACE INTO settings(key, value) VALUES('llm_undo_stack', ?)").run(json);
+        return;
+      }
+      trimmed.shift();
+    } catch {
+      trimmed.shift();
+    }
+  }
+  db.prepare("INSERT OR REPLACE INTO settings(key, value) VALUES('llm_undo_stack', '[]')").run();
 }
 
 module.exports = {

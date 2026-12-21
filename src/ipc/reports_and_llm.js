@@ -125,7 +125,7 @@ function registerReportsAndLlmHandlers({ ipcMain, app, wrap, getDb, db_ready, lo
       if (!(sameOrder && d.timing) && sceneObjs.length) {
         d.timing = estimateDayTiming(sceneObjs, els);
       }
-      if (!sameOrder && Array.isArray(d.events) && d.events.length && sceneNums.length) {
+      if ((!sameOrder || d.lunchAfterLocation || d.manualOrder) && Array.isArray(d.events) && d.events.length && sceneNums.length) {
         const richByNum = new Map();
         for (const ev of d.events) {
           for (const s of (ev.scenes || [])) {
@@ -133,7 +133,7 @@ function registerReportsAndLlmHandlers({ ipcMain, app, wrap, getDb, db_ready, lo
             if (k && !richByNum.has(k)) richByNum.set(k, s);
           }
         }
-        d.events = recalculateDayEvents(d, sceneObjs, richByNum);
+        d.events = recalculateDayEvents(d, sceneObjs, richByNum, { preserveOrder: !!d.manualOrder });
       }
     });
     if (edited.applied && edited.applied.length) {

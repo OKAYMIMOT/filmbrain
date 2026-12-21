@@ -391,6 +391,105 @@ function applyScheduleEdits(daysInput, infoInput = {}, actions = []) {
           ? `Reordered Day ${act.day} locations`
           : 'Reordered locations'
       );
+    } else if (type === 'apply_day_plan' && Array.isArray(act.blocks) && act.blocks.length) {
+      const targets =
+        act.day != null ? days.filter(x => Number(x.number) === Number(act.day)) : days;
+      for (const d of targets) {
+        const sceneLocMap = new Map();
+        const frameToScene = new Map();
+        const allFramesOrdered = [];
+        for (const ev of d.events || []) {
+          if (!ev || !ev.location) continue;
+          for (const sn of ev.sceneNumbers || []) sceneLocMap.set(normSceneId(sn), String(ev.location).trim());
+          for (const sc of ev.scenes || []) {
+            const sn = normSceneId(sc);
+            if (sn) sceneLocMap.set(sn, String(sc.location || ev.location).trim());
+            for (const fr of sc.frames || []) {
+              const fid = String(fr.id || '').trim().toUpperCase();
+              if (fid) {
+                frameToScene.set(fid, sn);
+                allFramesOrdered.push({ id: fid, scene: sn });
+              }
+            }
+          }
+        }
+        const orderKeys = [];
+        const buckets = new Map();
+        for (const s of d.scenes || []) {
+          const sid = normSceneId(s);
+          const rawLoc = (typeof s === 'object' && s && s.location) || sceneLocMap.get(sid) || 'UNKNOWN';
+          const key = String(rawLoc).trim().toUpperCase();
+          if (!buckets.has(key)) {
+            buckets.set(key, { label: String(rawLoc).trim(), items: [] });
+            orderKeys.push(key);
+          }
+          buckets.get(key).items.push(s);
+        }
+        const remaining = new Set(orderKeys);
+        const sortedKeys = [];
+        let hasExplicitFrameOrder = false;
+        let resolvedLunchLoc = '';
+
+        for (const blk of act.blocks) {
+          if (!blk || !blk.location) continue;
+          const key = String(blk.location).trim().toUpperCase();
+          if (!buckets.has(key)) continue;
+          if (remaining.has(key)) {
+            sortedKeys.push(key);
+            remaining.delete(key);
+          }
+          if (act.lunchAfterLocation && String(act.lunchAfterLocation).trim().toUpperCase() === key) {
+            resolvedLunchLoc = buckets.get(key).label;
+          }
+          if (Array.isArray(blk.frames) && blk.frames.length) {
+            hasExplicitFrameOrder = true;
+            const bucket = buckets.get(key);
+            const wantedSceneOrder = [];
+            const seenWanted = new Set();
+            for (const ref of blk.frames) {
+              const raw = String(ref || '').trim().toUpperCase();
+              if (!raw) continue;
+              // Match directly against scene ID in this bucket or across day
+              let matchedScene = null;
+              if (bucket.items.some(s => normSceneId(s) === raw)) {
+                matchedScene = raw;
+              } else if (frameToScene.has(raw)) {
+                matchedScene = frameToScene.get(raw);
+              } else if (/^\d+$/.test(raw)) {
+                const fIdx = Number(raw) - 1;
+                if (fIdx >= 0 && fIdx < allFramesOrdered.length) {
+                  matchedScene = allFramesOrdered[fIdx].scene;
+                }
+              }
+              if (matchedScene && !seenWanted.has(matchedScene)) {
+                seenWanted.add(matchedScene);
+                wantedSceneOrder.push(matchedScene);
+              }
+            }
+            if (wantedSceneOrder.length) {
+              const rank = new Map(wantedSceneOrder.map((id, idx) => [id, idx]));
+              bucket.items.sort((a, b) => {
+                const ra = rank.has(normSceneId(a)) ? rank.get(normSceneId(a)) : 999999;
+                const rb = rank.has(normSceneId(b)) ? rank.get(normSceneId(b)) : 999999;
+                return ra - rb;
+              });
+            }
+          }
+        }
+        for (const key of orderKeys) {
+          if (remaining.has(key)) sortedKeys.push(key);
+        }
+        d.scenes = sortedKeys.flatMap(k => buckets.get(k).items);
+        d.locations = sortedKeys.map(k => buckets.get(k).label);
+        if (hasExplicitFrameOrder) d.manualOrder = true;
+        if (resolvedLunchLoc) d.lunchAfterLocation = resolvedLunchLoc;
+      }
+      const planDesc = act.blocks
+        .map(b => (b.frames && b.frames.length ? `${b.location} (${b.frames.join(', ')})` : b.location))
+        .join(' → ');
+      applied.push(
+        `Applied day plan: ${planDesc}${act.lunchAfterLocation ? ` (Lunch after ${act.lunchAfterLocation})` : ''}`
+      );
     } else if (type === 'update_scene_note' && act.scene && act.note != null) {
       const targetId = normSceneId(act.scene);
       for (const d of days) {
@@ -502,6 +601,150 @@ function parseMoveSceneOrFrameInstruction(instruction, days) {
       toDay: dst.day,
       ...(rel === 'before' ? { beforeScene: dst.scene } : { afterScene: dst.scene })
     }]
+  };
+}
+
+const LOCATION_SYNONYMS = [
+  ['street', 'strip', 'walkway', 'sidewalk', 'road', 'alley', 'outside'],
+  ['pool', 'day club', 'dayclub', 'poolside', 'cabana'],
+  ['casino', 'blackjack', 'gaming', 'floor', 'tables'],
+  ['hotel', 'suite', 'hotel suite', 'penthouse', 'room']
+];
+
+function matchLocationFromList(segment, allLocs) {
+  const seg = String(segment || '').toLowerCase().replace(/\./g, ' ');
+  const stop = new Set(['int', 'ext', 'location', 'tbd', 'the', 'and', 'of', 'at', 'in', 'to', 'on', 'a', 'an', 'scene', 'scenes', 'frame', 'frames', 'shot', 'shots', 'day', 'order', 'move', 'into', 'up', 'for', 'start', 'go', 'end']);
+  const locCandidates = (loc) => {
+    const clean = loc.replace(/^(?:INT\.?\s*\/\s*EXT\.?|EXT\.?\s*\/\s*INT\.?|INT\.?|EXT\.?|I\/E)\s*/i, '').trim();
+    const phrases = clean.split(/[\/,&-]+/).map(p => p.trim().toLowerCase()).filter(p => p.length >= 3);
+    const words = clean.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(w => w.length >= 3 && !stop.has(w));
+    return [...new Set([clean.toLowerCase(), ...phrases, ...words])].sort((a, b) => b.length - a.length);
+  };
+  let bestLoc = null;
+  let bestScore = 0;
+  for (const loc of allLocs) {
+    const cands = locCandidates(loc);
+    for (const c of cands) {
+      if (seg.includes(c) && c.length * 10 > bestScore) {
+        bestScore = c.length * 10;
+        bestLoc = loc;
+      }
+    }
+    // Synonym matching (e.g. "street" -> "EXT. LAS VEGAS STRIP / WALKWAY", "pool" -> "EXT. DAY CLUB / POOL")
+    const locLower = loc.toLowerCase();
+    for (const group of LOCATION_SYNONYMS) {
+      const segHas = group.some(term => new RegExp(`\\b${term.replace(/\s+/g, '\\s+')}\\b`, 'i').test(seg));
+      const locHas = group.some(term => new RegExp(`\\b${term.replace(/\s+/g, '\\s+')}\\b`, 'i').test(locLower));
+      if (segHas && locHas && 25 > bestScore) {
+        bestScore = 25;
+        bestLoc = loc;
+      }
+    }
+  }
+  return bestLoc;
+}
+
+function extractFrameListFromClause(clause) {
+  const s = String(clause || '').trim();
+  // Match explicit frame/scene/order lists like:
+  // "in this order 9a, 9b, 8 at pool"
+  // "ext. street frames 3, 5, 4"
+  // "casino for frames 19,20,18,17,15,14,16"
+  const m =
+    s.match(/\b(?:frames?|scenes?|shots?|order)\s*:?\s*([0-9]+[a-z]?(?:-[0-9a-z]+)?(?:\s*,\s*[0-9]+[a-z]?(?:-[0-9a-z]+)?)+)/i) ||
+    s.match(/\b([0-9]+[a-z]?(?:-[0-9a-z]+)?(?:\s*,\s*[0-9]+[a-z]?(?:-[0-9a-z]+)?)+)\b/i);
+  if (!m) return [];
+  return m[1]
+    .split(/\s*,\s*/)
+    .map(x => x.trim().toUpperCase())
+    .filter(Boolean);
+}
+
+function parseDirectorDayPlan(instruction, days) {
+  const text = String(instruction || '').trim();
+  if (!text) return null;
+  // Trigger when instruction looks like a sequential day plan (start... then..., break for lunch, frames list, etc.)
+  const hasSequenceCue = /\b(?:start|begin|then|break\s+for\s+lunch|lunch\s+break|end\s+(?:the\s+)?day|move\s+(?:to|into|up\s+to)|go\s+to)\b/i.test(text);
+  if (!hasSequenceCue) return null;
+
+  const dayMatch = text.match(/\bday\s+(\d+)\b/i);
+  const targetDay = dayMatch ? Number(dayMatch[1]) : null;
+  const targetDays = targetDay != null ? (days || []).filter(d => Number(d.number) === targetDay) : (days || []);
+
+  const locSet = new Set();
+  for (const d of targetDays) {
+    for (const l of d.locations || []) if (l) locSet.add(String(l).trim());
+    for (const ev of d.events || []) if (ev?.location) locSet.add(String(ev.location).trim());
+  }
+  const allLocs = [...locSet];
+  if (allLocs.length < 2) return null;
+
+  // Split into sequential clauses while keeping comma-separated frame numbers intact
+  // Protect "ext." / "int." abbreviations before splitting on sentence periods
+  const normalized = text
+    .replace(/\b(ext|int)\.\s*/gi, '$1 ')
+    .replace(/\s*,\s*(?=(?:then|break\s+for\s+lunch|take\s+lunch|lunch\s+break|end\s+(?:the\s+)?day|move\s+(?:to|into|up\s+to)|go\s+to)\b)/gi, ' | ')
+    .replace(/\s*\.\s+/g, ' | ')
+    .replace(/\s+\bthen\b\s+/gi, ' | ');
+
+  const clauses = normalized
+    .split(/\s*\|\s*/)
+    .map(c => c.trim())
+    .filter(Boolean);
+
+  if (clauses.length < 2) return null;
+
+  const blocks = [];
+  let lunchAfterLocation = null;
+
+  for (const clause of clauses) {
+    const isLunch = /\b(?:break\s+for\s+lunch|lunch\s+break|take\s+lunch|have\s+lunch|stop\s+for\s+lunch|^lunch$)\b/i.test(clause);
+    if (isLunch) {
+      if (blocks.length > 0) {
+        lunchAfterLocation = blocks[blocks.length - 1].location;
+      }
+      continue;
+    }
+    const loc = matchLocationFromList(clause, allLocs);
+    const frames = extractFrameListFromClause(clause);
+    if (loc) {
+      const existing = blocks.find(b => b.location === loc);
+      if (existing) {
+        if (frames.length) existing.frames.push(...frames);
+      } else {
+        blocks.push({ location: loc, frames });
+      }
+    }
+  }
+
+  if (blocks.length < 2) return null;
+
+  const hasExplicitFrames = blocks.some(b => b.frames.length > 0);
+  const summaryParts = blocks.map(b =>
+    b.frames.length ? `${b.location} (${b.frames.join(', ')})` : b.location
+  );
+  if (!hasExplicitFrames && !lunchAfterLocation) {
+    return {
+      summary: `Reordered shooting order: ${blocks.map(b => b.location).join(' → ')}`,
+      actions: [
+        {
+          type: 'reorder_locations',
+          ...(targetDay != null ? { day: targetDay } : {}),
+          order: blocks.map(b => b.location)
+        }
+      ]
+    };
+  }
+  return {
+    summary: `Reordered day plan: ${summaryParts.join(' → ')}${lunchAfterLocation ? ` · Lunch after ${lunchAfterLocation}` : ''}`,
+    actions: [
+      {
+        type: 'apply_day_plan',
+        ...(targetDay != null ? { day: targetDay } : {}),
+        blocks,
+        ...(lunchAfterLocation ? { lunchAfterLocation } : {})
+      }
+    ]
   };
 }
 
@@ -711,6 +954,10 @@ async function interpretScheduleInstruction(userDataPath, instruction, days, inf
   if (moveFrameCmd) {
     return moveFrameCmd;
   }
+  const dayPlanCmd = parseDirectorDayPlan(instruction, days);
+  if (dayPlanCmd) {
+    return dayPlanCmd;
+  }
   const locOrderCmd = parseLocationOrderInstruction(instruction, days);
   if (locOrderCmd) {
     return {
@@ -742,7 +989,16 @@ async function interpretScheduleInstruction(userDataPath, instruction, days, inf
       '- {"type":"swap_days","dayA":1,"dayB":2}',
       '- {"type":"group_by_location","day":1} (omit "day" to group all days)',
       '- {"type":"reorder_locations","day":1,"order":["EXT. DAY CLUB / POOL","EXT. LAS VEGAS STRIP / WALKWAY"]} (use this to rearrange location shooting order)',
+      '- {"type":"apply_day_plan","day":1,"blocks":[{"location":"EXT. DAY CLUB / POOL","frames":["9A","9B","8"]},{"location":"EXT. STREET","frames":["3","5","4"]}],"lunchAfterLocation":"INT. CASINO"} (use this when the director gives a step-by-step day order with specific frames and/or a lunch break)',
       '- {"type":"update_scene_note","scene":"9","note":"Bring extra batteries"}',
+      '',
+      'Examples of how the director speaks:',
+      'Input: "start the day in this order 9a, 9b, 8 at pool, then move to ext. street frames 3, 5, 4. then move into casino for frames 19,20,18,17,15,14,16, then break for lunch."',
+      'Output: {"summary":"Set shooting order: Pool (9A, 9B, 8) -> Street (3, 5, 4) -> Casino (19, 20, 18, 17, 15, 14, 16) -> Lunch","actions":[{"type":"apply_day_plan","blocks":[{"location":"EXT. DAY CLUB / POOL","frames":["9A","9B","8"]},{"location":"EXT. STREET","frames":["3","5","4"]},{"location":"INT. CASINO","frames":["19","20","18","17","15","14","16"]}],"lunchAfterLocation":"INT. CASINO"}]}',
+      'Input: "start day at the ext day club, then move to ext.street scene, then move to int. casino, break for lunch. move up to hotel suite."',
+      'Output: {"summary":"Set shooting order: Day Club -> Street -> Casino -> Lunch -> Hotel Suite","actions":[{"type":"apply_day_plan","blocks":[{"location":"EXT. DAY CLUB / POOL","frames":[]},{"location":"EXT. STREET","frames":[]},{"location":"INT. CASINO","frames":[]},{"location":"INT. HOTEL SUITE","frames":[]}],"lunchAfterLocation":"INT. CASINO"}]}',
+      'Input: "start at pool, then go to street, then move to casino, end day in hotel suite."',
+      'Output: {"summary":"Set shooting order: Pool -> Street -> Casino -> Hotel Suite","actions":[{"type":"apply_day_plan","blocks":[{"location":"EXT. DAY CLUB / POOL","frames":[]},{"location":"EXT. STREET","frames":[]},{"location":"INT. CASINO","frames":[]},{"location":"INT. HOTEL SUITE","frames":[]}]}]}',
       '',
       'Return ONLY valid JSON. Do not include any extra text.',
       '',
@@ -874,6 +1130,7 @@ module.exports = {
   applyScheduleEdits,
   interpretScheduleInstruction,
   parseCrewCallInstruction,
+  parseDirectorDayPlan,
   parseTimeToMinutes,
   formatHHMM,
   matchPanelsWithLlm,

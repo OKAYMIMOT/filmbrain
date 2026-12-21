@@ -196,3 +196,92 @@ test('interpretScheduleInstruction handles start/end location, swap locations, a
   const out4 = applyScheduleEdits(frameDays, {}, moveFrame.actions);
   assert.deepEqual(out4.days[0].scenes, ['1', '13', '4']);
 });
+
+test('interpretScheduleInstruction handles dad-style multi-location, explicit frame orders, and lunch breaks', async () => {
+  const { recalculateDayEvents } = require('../src/production_scheduler');
+  const baseDays = [
+    {
+      number: 1,
+      date: '2026-12-11',
+      locations: ['EXT. LAS VEGAS STRIP / WALKWAY', 'INT. CASINO / BLACKJACK TABLE', 'EXT. DAY CLUB / POOL', 'INT. HOTEL SUITE'],
+      scenes: ['3', '4', '5', '14', '15', '16', '17', '18', '19', '20', '8', '9A', '9B', '21'],
+      events: [
+        { kind: 'General Crew Call', start: '07:00', end: '07:00' },
+        { kind: 'SHOOT', location: 'EXT. LAS VEGAS STRIP / WALKWAY', sceneNumbers: ['3', '4', '5'], scenes: [{ number: '3', location: 'EXT. LAS VEGAS STRIP / WALKWAY' }, { number: '4', location: 'EXT. LAS VEGAS STRIP / WALKWAY' }, { number: '5', location: 'EXT. LAS VEGAS STRIP / WALKWAY' }] },
+        { kind: 'SHOOT', location: 'INT. CASINO / BLACKJACK TABLE', sceneNumbers: ['14', '15', '16', '17', '18', '19', '20'], scenes: ['14', '15', '16', '17', '18', '19', '20'].map(n => ({ number: n, location: 'INT. CASINO / BLACKJACK TABLE' })) },
+        { kind: 'SHOOT', location: 'EXT. DAY CLUB / POOL', sceneNumbers: ['8', '9A', '9B'], scenes: ['8', '9A', '9B'].map(n => ({ number: n, location: 'EXT. DAY CLUB / POOL' })) },
+        { kind: 'SHOOT', location: 'INT. HOTEL SUITE', sceneNumbers: ['21'], scenes: [{ number: '21', location: 'INT. HOTEL SUITE' }] }
+      ]
+    }
+  ];
+
+  // Example 1: explicit frame order + locations + break for lunch
+  const ex1 = await interpretScheduleInstruction(
+    '',
+    'start the day in this order 9a, 9b, 8 at pool, then move to ext. street frames 3, 5, 4. then move into casino for frames 19,20,18,17,15,14,16, then break for lunch.',
+    baseDays,
+    {}
+  );
+  assert.equal(ex1.actions[0].type, 'apply_day_plan');
+  const out1 = applyScheduleEdits(baseDays, {}, ex1.actions);
+  assert.deepEqual(out1.days[0].locations, [
+    'EXT. DAY CLUB / POOL',
+    'EXT. LAS VEGAS STRIP / WALKWAY',
+    'INT. CASINO / BLACKJACK TABLE',
+    'INT. HOTEL SUITE'
+  ]);
+  assert.deepEqual(out1.days[0].scenes, ['9A', '9B', '8', '3', '5', '4', '19', '20', '18', '17', '15', '14', '16', '21']);
+  assert.equal(out1.days[0].lunchAfterLocation, 'INT. CASINO / BLACKJACK TABLE');
+  assert.equal(out1.days[0].manualOrder, true);
+
+  // Verify recalculateDayEvents places Lunch right after Casino and preserves explicit frame order
+  const sceneObjs1 = out1.days[0].scenes.map(n => ({
+    number: n,
+    location: ['9A', '9B', '8'].includes(n)
+      ? 'EXT. DAY CLUB / POOL'
+      : ['3', '4', '5'].includes(n)
+        ? 'EXT. LAS VEGAS STRIP / WALKWAY'
+        : n === '21'
+          ? 'INT. HOTEL SUITE'
+          : 'INT. CASINO / BLACKJACK TABLE'
+  }));
+  const evs1 = recalculateDayEvents(out1.days[0], sceneObjs1, new Map(), { preserveOrder: true });
+  const lunchIdx = evs1.findIndex(e => e.kind === 'Lunch');
+  assert.ok(lunchIdx > 0);
+  assert.equal(evs1[lunchIdx - 1].kind, 'SHOOT');
+  assert.equal(evs1[lunchIdx - 1].location, 'INT. CASINO / BLACKJACK TABLE');
+  assert.deepEqual(evs1[lunchIdx - 1].sceneNumbers, ['19', '20', '18', '17', '15', '14', '16']);
+
+  // Example 2: ext day club -> ext.street -> int. casino -> break for lunch -> hotel suite
+  const ex2 = await interpretScheduleInstruction(
+    '',
+    'start day at the ext day club, then move to ext.street scene, then move to int. casino, break for lunch. move up to hotel suite.',
+    baseDays,
+    {}
+  );
+  assert.equal(ex2.actions[0].type, 'apply_day_plan');
+  const out2 = applyScheduleEdits(baseDays, {}, ex2.actions);
+  assert.deepEqual(out2.days[0].locations, [
+    'EXT. DAY CLUB / POOL',
+    'EXT. LAS VEGAS STRIP / WALKWAY',
+    'INT. CASINO / BLACKJACK TABLE',
+    'INT. HOTEL SUITE'
+  ]);
+  assert.equal(out2.days[0].lunchAfterLocation, 'INT. CASINO / BLACKJACK TABLE');
+
+  // Example 3: start at pool -> street -> casino -> end day in hotel suite
+  const ex3 = await interpretScheduleInstruction(
+    '',
+    'start at pool, then go to street, then move to casino, end day in hotel suite.',
+    baseDays,
+    {}
+  );
+  assert.equal(ex3.actions[0].type, 'reorder_locations');
+  const out3 = applyScheduleEdits(baseDays, {}, ex3.actions);
+  assert.deepEqual(out3.days[0].locations, [
+    'EXT. DAY CLUB / POOL',
+    'EXT. LAS VEGAS STRIP / WALKWAY',
+    'INT. CASINO / BLACKJACK TABLE',
+    'INT. HOTEL SUITE'
+  ]);
+});

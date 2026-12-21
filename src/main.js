@@ -376,6 +376,89 @@ ipcMain.handle('assignBoardPanel', wrap(({ index, scene }) => {
   }
   return { ok: true, index, shotId };
 }));
+ipcMain.handle('reorderBoardPanels', wrap(({ order }) => {
+  if (!Array.isArray(order) || !order.length) throw Error('Invalid panel order');
+  const loose = loadBoardPanels(db);
+  if (loose.length) {
+    const used = new Set();
+    const reordered = [];
+    for (const item of order) {
+      const idx = Number(item?.origIndex);
+      if (Number.isInteger(idx) && idx >= 0 && idx < loose.length && !used.has(idx)) {
+        used.add(idx);
+        reordered.push(loose[idx]);
+      }
+    }
+    for (let i = 0; i < loose.length; i++) {
+      if (!used.has(i)) reordered.push(loose[i]);
+    }
+    saveBoardPanels(db, reordered);
+  }
+  const sceneRank = new Map();
+  const frameRank = new Map();
+  let sPos = 0;
+  let fPos = 0;
+  for (const item of order) {
+    const fid = String(item?.frameId || '').trim().replace(/[.\s]+/g, '-').toUpperCase();
+    if (fid && !frameRank.has(fid)) frameRank.set(fid, fPos++);
+    const sc = String(item?.sceneNumber || (fid.includes('-') ? fid.split('-')[0] : fid) || '').trim().toUpperCase();
+    if (sc && !sceneRank.has(sc)) sceneRank.set(sc, sPos++);
+  }
+  const days = loadDays();
+  if (days.length && (sceneRank.size || frameRank.size)) {
+    const { recalculateDayEvents } = require('./production_scheduler');
+    const scMap = new Map(loadScenes().map(s => [String(s.number).trim().toUpperCase(), s]));
+    const updatedDays = days.map(d => {
+      const next = { ...d, manualOrder: true };
+      const sceneList = Array.isArray(d.scenes) ? [...d.scenes] : [];
+      const keyOf = s => String(typeof s === 'object' && s ? (s.number ?? s.scene ?? '') : (s ?? '')).trim().toUpperCase();
+      sceneList.sort((a, b) => {
+        const ra = sceneRank.has(keyOf(a)) ? sceneRank.get(keyOf(a)) : 999999;
+        const rb = sceneRank.has(keyOf(b)) ? sceneRank.get(keyOf(b)) : 999999;
+        return ra - rb;
+      });
+      next.scenes = sceneList;
+      const richByNum = new Map();
+      for (const ev of d.events || []) {
+        for (const sc of ev.scenes || []) {
+          const k = String(sc?.number ?? sc?.scene ?? '').trim().toUpperCase();
+          if (k) {
+            const copy = { ...sc };
+            if (Array.isArray(copy.frames) && copy.frames.length && frameRank.size) {
+              copy.frames = [...copy.frames].sort((fa, fb) => {
+                const ka = String(fa?.id || '').trim().replace(/[.\s]+/g, '-').toUpperCase();
+                const kb = String(fb?.id || '').trim().replace(/[.\s]+/g, '-').toUpperCase();
+                const ra = frameRank.has(ka) ? frameRank.get(ka) : 999999;
+                const rb = frameRank.has(kb) ? frameRank.get(kb) : 999999;
+                return ra - rb;
+              });
+            }
+            richByNum.set(k, copy);
+          }
+        }
+      }
+      const sceneObjs = sceneList
+        .map(s => {
+          const k = keyOf(s);
+          return scMap.get(k) || richByNum.get(k) || (typeof s === 'object' ? s : { number: k });
+        })
+        .filter(Boolean);
+      if (sceneObjs.length) {
+        next.locations = [...new Set(sceneObjs.map(s => String(s.location || '').trim()).filter(Boolean))];
+        if (Array.isArray(d.events) && d.events.length) {
+          next.events = recalculateDayEvents(next, sceneObjs, richByNum, { preserveOrder: true });
+        }
+      }
+      return next;
+    });
+    db.exec('DELETE FROM shoot_days');
+    const ins = db.prepare('INSERT INTO shoot_days(number,date,json) VALUES(?,?,?)');
+    db.transaction(() => updatedDays.forEach(d => ins.run(d.number, d.date || '', JSON.stringify(d))))();
+    db.prepare('INSERT INTO history(action,detail) VALUES(?,?)').run('reorderFrames', `Reordered ${order.length} frame(s) via drag & drop`);
+    return { ok: true, days: updatedDays };
+  }
+  return { ok: true, days };
+}));
 ipcMain.handle('reclassify', wrap((id, kind) => db.prepare("UPDATE documents SET kind=?, confidence=1, reasoning='Set by you.' WHERE id=?").run(kind, id) && true));
 ipcMain.handle('reject', wrap(id => db.prepare("UPDATE documents SET status='rejected' WHERE id=?").run(id) && true));
 function findGutterSegments(length, isGutterFn, minSegmentSize) {
