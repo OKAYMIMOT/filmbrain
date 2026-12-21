@@ -285,7 +285,8 @@ ipcMain.handle('getBoardPanels', wrap(() => {
         if (fid && !frameMap.has(fid.toUpperCase())) {
           frameMap.set(fid.toUpperCase(), { id: s.id, number: fid, sceneNumber: String(s.number), heading: s.heading || '', location: f.description || s.location || s.heading || '' });
         }
-        if (f.imageDataUrl) {
+        const imgUrl = f.imageDataUrl || f.dataUrl || '';
+        if (imgUrl) {
           scenePanels.push({
             sceneId: s.id,
             sceneNumber: String(s.number),
@@ -294,7 +295,7 @@ ipcMain.handle('getBoardPanels', wrap(() => {
             shotId: fid,
             matchedId: fid,
             caption: f.description || '',
-            dataUrl: f.imageDataUrl,
+            dataUrl: imgUrl,
             fromScene: true,
           });
         }
@@ -306,6 +307,8 @@ ipcMain.handle('getBoardPanels', wrap(() => {
   const scheduleOrder = new Map();
   const frameOrder = new Map();
   const frameShotMeta = new Map();
+  const dayImageByFrame = new Map();
+  const dayPanels = [];
   try {
     let pos = 0;
     let fPos = 0;
@@ -319,6 +322,23 @@ ipcMain.handle('getBoardPanels', wrap(() => {
         for (const sc of ev.scenes || []) {
           for (const fr of sc.frames || []) {
             const fk = String(fr.id || '').trim().replace(/[.\s]+/g, '-').toUpperCase();
+            const fImg = fr.imageDataUrl || fr.dataUrl || '';
+            if (fk && fImg && !dayImageByFrame.has(fk)) {
+              dayImageByFrame.set(fk, fImg);
+            }
+            if (fImg) {
+              dayPanels.push({
+                sceneId: sc.id || null,
+                sceneNumber: String(sc.number ?? sc.scene ?? ''),
+                sceneHeading: sc.heading || '',
+                sceneLocation: sc.location || ev.location || '',
+                shotId: String(fr.id || '').trim(),
+                matchedId: String(fr.id || '').trim(),
+                caption: fr.description || '',
+                dataUrl: fImg,
+                fromScene: true,
+              });
+            }
             if (fk && !frameOrder.has(fk)) {
               frameOrder.set(fk, fPos++);
               if (fr.shotType || fr.shotSize) {
@@ -339,12 +359,16 @@ ipcMain.handle('getBoardPanels', wrap(() => {
     return fk && frameOrder.has(fk) ? frameOrder.get(fk) : 999999;
   };
   const scenes = [...frameMap.values()].sort((a, b) => compareScriptOrder(a.number, b.number));
-  const rawPanels = loose.length ? loose : scenePanels;
+  const looseHasImages = loose.some(p => !!(p && (p.dataUrl || p.imageDataUrl)));
+  const rawPanels = looseHasImages
+    ? loose
+    : (scenePanels.length ? scenePanels : (dayPanels.length ? dayPanels : loose));
   const sortedPanels = rawPanels
     .map((p, origIndex) => {
       const fk = String(p.matchedId || p.shotId || '').trim().replace(/[.\s]+/g, '-').toUpperCase();
       const meta = fk ? frameShotMeta.get(fk) : null;
-      return { ...p, origIndex, ...(meta || {}) };
+      const dataUrl = p.dataUrl || p.imageDataUrl || (fk ? dayImageByFrame.get(fk) : '') || '';
+      return { ...p, dataUrl, origIndex, ...(meta || {}) };
     })
     .sort((a, b) => {
       const fDiff = frameOrderOf(a) - frameOrderOf(b);

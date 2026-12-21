@@ -96,6 +96,31 @@ function registerReportsAndLlmHandlers({ ipcMain, app, wrap, getDb, db_ready, lo
       }
       const prev = llmUndoStack.pop();
       saveUndoStack(db, llmUndoStack);
+      // Re-hydrate stripped frame images from current days so undo preserves storyboard artwork
+      const imgByFrameId = new Map();
+      for (const curDay of days) {
+        for (const ev of curDay.events || []) {
+          for (const sc of ev.scenes || []) {
+            for (const fr of sc.frames || []) {
+              const fid = String(fr?.id || '').trim().toUpperCase();
+              const img = fr?.imageDataUrl || fr?.dataUrl;
+              if (fid && img && !imgByFrameId.has(fid)) imgByFrameId.set(fid, img);
+            }
+          }
+        }
+      }
+      for (const pDay of prev.days || []) {
+        for (const ev of pDay.events || []) {
+          for (const sc of ev.scenes || []) {
+            for (const fr of sc.frames || []) {
+              const fid = String(fr?.id || '').trim().toUpperCase();
+              if (fid && !fr.imageDataUrl && imgByFrameId.has(fid)) {
+                fr.imageDataUrl = imgByFrameId.get(fid);
+              }
+            }
+          }
+        }
+      }
       db.exec('DELETE FROM shoot_days');
       const ins = db.prepare('INSERT INTO shoot_days(number,date,json) VALUES(?,?,?)');
       db.transaction(() => prev.days.forEach(d => ins.run(d.number, d.date || '', JSON.stringify(d))))();
