@@ -1,6 +1,6 @@
 {
   "name": "filmbrain",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
@@ -8,7 +8,7 @@
     "director": "node scripts/agent-director.js",
     "dist": "electron-builder --win portable",
     "dist:mac": "electron-builder --mac",
-    "test": "node src/script.test.js && node src/ops.test.js && node src/more.test.js && node src/notes.test.js && node src/risk.test.js && node src/google.test.js && node src/production_input.test.js && node src/ingest.test.js && node src/clip_matcher.test.js && node src/vision_matcher.test.js && node src/pdf_storyboard.test.js && node src/text_clean.test.js && node src/schedule_xlsx.test.js && node src/shot_order_and_gps.test.js && node figma-plugin/rop_schedule.test.js && node figma-plugin/schedule_html.test.js"
+    "test": "node src/script.test.js && node src/ops.test.js && node src/more.test.js && node src/notes.test.js && node src/risk.test.js && node src/google.test.js && node src/production_input.test.js && node src/ingest.test.js && node src/clip_matcher.test.js && node src/vision_matcher.test.js && node src/pdf_storyboard.test.js && node src/text_clean.test.js && node src/schedule_xlsx.test.js && node src/shot_order_and_gps.test.js && node src/updater.test.js && node figma-plugin/rop_schedule.test.js && node figma-plugin/schedule_html.test.js"
   },
   "build": {
     "appId": "com.filmbrain.app",
@@ -21,7 +21,12 @@
       "package.json"
     ],
     "win": {
-      "target": "portable"
+      "target": ["nsis", "portable"]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": false
     },
     "mac": {
       "target": ["dmg", "zip"],

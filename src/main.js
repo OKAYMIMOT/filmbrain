@@ -94,11 +94,44 @@ ipcMain.handle('testGoogleMapsKey', wrap(async (candidateKey) => {
 }));
 ipcMain.handle('openExternalUrl', wrap(async (rawUrl) => {
   const u = new URL(String(rawUrl || ''));
-  if (!['https:'].includes(u.protocol) || !['console.cloud.google.com', 'docs.google.com', 'developers.google.com'].includes(u.hostname)) {
+  if (!['https:'].includes(u.protocol) || !['console.cloud.google.com', 'docs.google.com', 'developers.google.com', 'github.com'].includes(u.hostname)) {
     throw new Error('Unsupported external link.');
   }
   await shell.openExternal(u.toString());
   return true;
+}));
+ipcMain.handle('getAppVersion', wrap(() => ({ version: app.getVersion(), platform: process.platform, arch: process.arch })));
+ipcMain.handle('checkForUpdates', wrap(async () => {
+  const { checkForUpdates } = require('./updater');
+  return await checkForUpdates({
+    currentVersion: app.getVersion(),
+    platform: process.platform,
+    arch: process.arch,
+  });
+}));
+ipcMain.handle('downloadAndInstallUpdate', wrap(async ({ url, fileName, releaseUrl } = {}) => {
+  if (!url || !fileName) {
+    if (releaseUrl) await shell.openExternal(releaseUrl);
+    return { openedReleasePage: true };
+  }
+  const { downloadUpdateAsset } = require('./updater');
+  const destDir = app.getPath('downloads');
+  const sendProgress = (p) => {
+    for (const w of BrowserWindow.getAllWindows()) {
+      try { w.webContents.send('updateDownloadProgress', p); } catch {}
+    }
+  };
+  const filePath = await downloadUpdateAsset({
+    url,
+    fileName,
+    destDir,
+    onProgress: sendProgress,
+  });
+  const openErr = await shell.openPath(filePath);
+  if (openErr) {
+    shell.showItemInFolder(filePath);
+  }
+  return { filePath, opened: !openErr, platform: process.platform };
 }));
 ipcMain.handle('getShotOrder', wrap(() => {
   const { normalizeShotOrder } = require('./shot_order');
