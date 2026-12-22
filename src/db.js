@@ -3,9 +3,32 @@ const initSqlJs = require('sql.js');
 
 function wrapSqlJs(rawDb, file) {
   let transactionDepth = 0;
+  let dirty = false;
+  let saveTimer = null;
+  let writing = false;
+  const writeSyncNow = () => {
+    if (file && file !== ':memory:') {
+      dirty = false;
+      fs.writeFileSync(file, Buffer.from(rawDb.export()));
+    }
+  };
+  const flushAsync = () => {
+    saveTimer = null;
+    if (!dirty || writing || !file || file === ':memory:') return;
+    dirty = false;
+    writing = true;
+    const buf = Buffer.from(rawDb.export());
+    fs.promises.writeFile(file, buf)
+      .catch(() => {})
+      .finally(() => {
+        writing = false;
+        if (dirty && !saveTimer) saveTimer = setTimeout(flushAsync, 250);
+      });
+  };
   const save = () => {
     if (transactionDepth === 0 && file && file !== ':memory:') {
-      fs.writeFileSync(file, Buffer.from(rawDb.export()));
+      dirty = true;
+      if (!saveTimer) saveTimer = setTimeout(flushAsync, 250);
     }
   };
   return {
@@ -61,7 +84,11 @@ function wrapSqlJs(rawDb, file) {
       };
     },
     close() {
-      save();
+      if (saveTimer) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+      }
+      if (dirty) writeSyncNow();
       rawDb.close();
     }
   };

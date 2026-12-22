@@ -481,10 +481,14 @@ ipcMain.handle('reorderBoardPanels', wrap(({ order }) => {
       }
       return next;
     });
-    db.exec('DELETE FROM shoot_days');
+    const del = db.prepare('DELETE FROM shoot_days');
     const ins = db.prepare('INSERT INTO shoot_days(number,date,json) VALUES(?,?,?)');
-    db.transaction(() => updatedDays.forEach(d => ins.run(d.number, d.date || '', JSON.stringify(d))))();
-    db.prepare('INSERT INTO history(action,detail) VALUES(?,?)').run('reorderFrames', `Reordered ${order.length} frame(s) via drag & drop`);
+    const hist = db.prepare('INSERT INTO history(action,detail) VALUES(?,?)');
+    db.transaction(() => {
+      del.run();
+      updatedDays.forEach(d => ins.run(d.number, d.date || '', JSON.stringify(d)));
+      hist.run('reorderFrames', `Reordered ${order.length} frame(s) via drag & drop`);
+    })();
     // Return lightweight day summaries over IPC so renderer never stalls deserializing base64 images
     const lightDays = updatedDays.map(d => ({ number: d.number, date: d.date, locations: d.locations, scenes: d.scenes }));
     return { ok: true, days: lightDays };
