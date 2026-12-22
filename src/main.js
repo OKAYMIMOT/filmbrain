@@ -402,21 +402,27 @@ ipcMain.handle('assignBoardPanel', wrap(({ index, scene }) => {
 }));
 ipcMain.handle('reorderBoardPanels', wrap(({ order }) => {
   if (!Array.isArray(order) || !order.length) throw Error('Invalid panel order');
-  const loose = loadBoardPanels(db);
-  if (loose.length) {
+  // Fast index-only reorder in SQLite without re-serializing multi-MB base64 panel_json rows
+  const existingRows = db.prepare('SELECT idx FROM board_panels ORDER BY idx ASC').all();
+  if (existingRows.length) {
     const used = new Set();
-    const reordered = [];
+    const newMapping = [];
     for (const item of order) {
       const idx = Number(item?.origIndex);
-      if (Number.isInteger(idx) && idx >= 0 && idx < loose.length && !used.has(idx)) {
+      if (Number.isInteger(idx) && idx >= 0 && idx < existingRows.length && !used.has(idx)) {
         used.add(idx);
-        reordered.push(loose[idx]);
+        newMapping.push(idx);
       }
     }
-    for (let i = 0; i < loose.length; i++) {
-      if (!used.has(i)) reordered.push(loose[i]);
+    for (let i = 0; i < existingRows.length; i++) {
+      if (!used.has(i)) newMapping.push(i);
     }
-    saveBoardPanels(db, reordered);
+    const upd = db.prepare('UPDATE board_panels SET idx=? WHERE idx=?');
+    db.transaction(() => {
+      // Two-phase negative offset avoids UNIQUE/PRIMARY KEY collisions
+      newMapping.forEach((oldIdx, newIdx) => upd.run(-(newIdx + 1), oldIdx));
+      newMapping.forEach((_oldIdx, newIdx) => upd.run(newIdx, -(newIdx + 1)));
+    })();
   }
   const sceneRank = new Map();
   const frameRank = new Map();
@@ -479,9 +485,11 @@ ipcMain.handle('reorderBoardPanels', wrap(({ order }) => {
     const ins = db.prepare('INSERT INTO shoot_days(number,date,json) VALUES(?,?,?)');
     db.transaction(() => updatedDays.forEach(d => ins.run(d.number, d.date || '', JSON.stringify(d))))();
     db.prepare('INSERT INTO history(action,detail) VALUES(?,?)').run('reorderFrames', `Reordered ${order.length} frame(s) via drag & drop`);
-    return { ok: true, days: updatedDays };
+    // Return lightweight day summaries over IPC so renderer never stalls deserializing base64 images
+    const lightDays = updatedDays.map(d => ({ number: d.number, date: d.date, locations: d.locations, scenes: d.scenes }));
+    return { ok: true, days: lightDays };
   }
-  return { ok: true, days };
+  return { ok: true, days: days.map(d => ({ number: d.number, date: d.date, locations: d.locations, scenes: d.scenes })) };
 }));
 ipcMain.handle('reclassify', wrap((id, kind) => db.prepare("UPDATE documents SET kind=?, confidence=1, reasoning='Set by you.' WHERE id=?").run(kind, id) && true));
 ipcMain.handle('reject', wrap(id => db.prepare("UPDATE documents SET status='rejected' WHERE id=?").run(id) && true));

@@ -285,3 +285,44 @@ test('interpretScheduleInstruction handles dad-style multi-location, explicit fr
     'INT. HOTEL SUITE'
   ]);
 });
+
+test('interpretScheduleInstruction moves frame 8-A to another spot (before/after, start/end, position, same-scene)', async () => {
+  const days = [
+    {
+      number: 1,
+      date: '2026-12-11',
+      scenes: ['1', '3', '8'],
+      events: [
+        {
+          kind: 'SHOOT',
+          location: 'EXT. POOL',
+          scenes: [
+            { number: '1', frames: [{ id: '1-A' }] },
+            { number: '3', frames: [{ id: '3-A' }, { id: '3-B' }] },
+            { number: '8', frames: [{ id: '8-A' }, { id: '8-B' }] }
+          ]
+        }
+      ]
+    }
+  ];
+
+  // Move 8-A before 3-B (without repeating "frame")
+  const m1 = await interpretScheduleInstruction('', 'move frame 8-A before 3-B', days, {});
+  assert.equal(m1.actions[0].type, 'move_scene');
+  assert.equal(m1.actions[0].scene, '8');
+  assert.equal(m1.actions[0].beforeScene, '3');
+  const o1 = applyScheduleEdits(days, {}, m1.actions);
+  assert.deepEqual(o1.days[0].scenes, ['1', '8', '3']);
+  assert.equal(o1.days[0].manualOrder, true);
+
+  // Move 8-A to the start
+  const m2 = await interpretScheduleInstruction('', 'move frame 8-A to the start', days, {});
+  const o2 = applyScheduleEdits(days, {}, m2.actions);
+  assert.deepEqual(o2.days[0].scenes, ['8', '1', '3']);
+
+  // Move 8-A after 8-B (same scene frame reorder)
+  const m3 = await interpretScheduleInstruction('', 'move frame 8-A after 8-B', days, {});
+  assert.equal(m3.actions[0].type, 'move_frame');
+  const o3 = applyScheduleEdits(days, {}, m3.actions);
+  assert.deepEqual(o3.days[0].events[0].scenes[2].frames.map(f => f.id), ['8-B', '8-A']);
+});

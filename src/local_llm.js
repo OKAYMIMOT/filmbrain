@@ -267,7 +267,43 @@ function applyScheduleEdits(daysInput, infoInput = {}, actions = []) {
           if (beforeIdx !== -1) insertIdx = beforeIdx;
         }
         dest.scenes.splice(insertIdx, 0, movedScene);
+        dest.manualOrder = true;
         applied.push(`Moved scene ${normSceneId(movedScene)} to Day ${dest.number}`);
+      }
+    } else if (type === 'move_frame' && act.frame) {
+      const targetFid = String(act.frame || '').trim().replace(/[.\s]+/g, '-').toUpperCase();
+      let moved = null;
+      for (const d of days) {
+        for (const ev of d.events || []) {
+          for (const sc of ev.scenes || []) {
+            if (!Array.isArray(sc.frames)) continue;
+            const idx = sc.frames.findIndex(f => String(f?.id || '').trim().replace(/[.\s]+/g, '-').toUpperCase() === targetFid);
+            if (idx !== -1) {
+              moved = { frame: sc.frames.splice(idx, 1)[0], sc, d };
+              break;
+            }
+          }
+          if (moved) break;
+        }
+        if (moved) break;
+      }
+      if (moved) {
+        const frames = moved.sc.frames;
+        let insertIdx = act.position === 'start' ? 0 : frames.length;
+        if (act.beforeFrame) {
+          const bf = String(act.beforeFrame).trim().replace(/[.\s]+/g, '-').toUpperCase();
+          const bIdx = frames.findIndex(f => String(f?.id || '').trim().replace(/[.\s]+/g, '-').toUpperCase() === bf);
+          if (bIdx !== -1) insertIdx = bIdx;
+        } else if (act.afterFrame) {
+          const af = String(act.afterFrame).trim().replace(/[.\s]+/g, '-').toUpperCase();
+          const aIdx = frames.findIndex(f => String(f?.id || '').trim().replace(/[.\s]+/g, '-').toUpperCase() === af);
+          if (aIdx !== -1) insertIdx = aIdx + 1;
+        } else if (Number.isInteger(act.index)) {
+          insertIdx = Math.max(0, Math.min(frames.length, act.index));
+        }
+        frames.splice(insertIdx, 0, moved.frame);
+        moved.d.manualOrder = true;
+        applied.push(`Moved frame ${targetFid}`);
       }
     } else if (type === 'swap_scenes' && act.sceneA != null && act.sceneB != null) {
       const idA = normSceneId(act.sceneA);
@@ -587,21 +623,79 @@ function resolveFrameOrSceneRef(ref, kind, days) {
 
 function parseMoveSceneOrFrameInstruction(instruction, days) {
   const text = String(instruction || '').trim();
-  const m = text.match(/\b(?:move|put|place|shift)\b.*?\b(scene|frame|shot)s?\s*#?\s*([a-z0-9-]+)\b.*?\b(before|after)\b.*?\b(scene|frame|shot)s?\s*#?\s*([a-z0-9-]+)\b/i);
-  if (!m) return null;
-  const src = resolveFrameOrSceneRef(m[2], m[1], days);
-  const rel = m[3].toLowerCase();
-  const dst = resolveFrameOrSceneRef(m[5], m[4], days);
-  if (!src || !dst || src.scene === dst.scene) return null;
-  return {
-    summary: `Moved ${m[1].toLowerCase()} ${m[2]} (Scene ${src.scene}) ${rel} ${m[4].toLowerCase()} ${m[5]} (Scene ${dst.scene})`,
-    actions: [{
-      type: 'move_scene',
-      scene: src.scene,
-      toDay: dst.day,
-      ...(rel === 'before' ? { beforeScene: dst.scene } : { afterScene: dst.scene })
-    }]
-  };
+  // 1. "move frame 8-A before/after [frame/scene/shot] 3-B"
+  const mRel = text.match(/\b(?:move|put|place|shift)\b.*?\b(scene|frame|shot)s?\s*#?\s*([a-z0-9-]+)\b.*?\b(before|after)\b\s*(?:(scene|frame|shot)s?\s*)?#?\s*([a-z0-9-]+)\b/i);
+  if (mRel) {
+    const srcKind = mRel[1];
+    const srcRef = mRel[2];
+    const rel = mRel[3].toLowerCase();
+    const dstKind = mRel[4] || srcKind;
+    const dstRef = mRel[5];
+    const src = resolveFrameOrSceneRef(srcRef, srcKind, days);
+    const dst = resolveFrameOrSceneRef(dstRef, dstKind, days);
+    if (!src || !dst) return null;
+    if (src.scene === dst.scene) {
+      return {
+        summary: `Moved ${srcKind.toLowerCase()} ${srcRef} ${rel} ${dstRef}`,
+        actions: [{
+          type: 'move_frame',
+          frame: srcRef,
+          ...(rel === 'before' ? { beforeFrame: dstRef } : { afterFrame: dstRef })
+        }]
+      };
+    }
+    return {
+      summary: `Moved ${srcKind.toLowerCase()} ${srcRef} (Scene ${src.scene}) ${rel} ${dstKind.toLowerCase()} ${dstRef} (Scene ${dst.scene})`,
+      actions: [{
+        type: 'move_scene',
+        scene: src.scene,
+        toDay: dst.day,
+        ...(rel === 'before' ? { beforeScene: dst.scene } : { afterScene: dst.scene })
+      }]
+    };
+  }
+  // 2. "move frame 8-A to the start/beginning/top/end/bottom/last"
+  const mEdge = text.match(/\b(?:move|put|place|shift)\b.*?\b(scene|frame|shot)s?\s*#?\s*([a-z0-9-]+)\b.*?\b(?:to|at)\s+(?:the\s+)?(start|beginning|top|first|end|bottom|last)\b/i);
+  if (mEdge) {
+    const src = resolveFrameOrSceneRef(mEdge[2], mEdge[1], days);
+    if (!src) return null;
+    const pos = /^(?:start|beginning|top|first)$/i.test(mEdge[3]) ? 'start' : 'end';
+    return {
+      summary: `Moved ${mEdge[1].toLowerCase()} ${mEdge[2]} to ${pos} of Day ${src.day}`,
+      actions: [{ type: 'move_scene', scene: src.scene, toDay: src.day, position: pos }]
+    };
+  }
+  // 3. "move frame 8-A to position/spot/# 3"
+  const mPos = text.match(/\b(?:move|put|place|shift)\b.*?\b(scene|frame|shot)s?\s*#?\s*([a-z0-9-]+)\b.*?\b(?:to|into)\s+(?:the\s+)?(?:position|spot|slot|place|#)\s*#?\s*(\d+)\b/i);
+  if (mPos) {
+    const src = resolveFrameOrSceneRef(mPos[2], mPos[1], days);
+    if (!src) return null;
+    const targetDay = (days || []).find(d => Number(d.number) === Number(src.day));
+    const idx = Math.max(0, Number(mPos[3]) - 1);
+    const targetScene = targetDay?.scenes?.[idx];
+    const targetSceneId = targetScene ? normSceneId(targetScene) : null;
+    return {
+      summary: `Moved ${mPos[1].toLowerCase()} ${mPos[2]} to position #${mPos[3]}`,
+      actions: [{
+        type: 'move_scene',
+        scene: src.scene,
+        toDay: src.day,
+        ...(idx === 0 ? { position: 'start' } : targetSceneId && targetSceneId !== src.scene ? { beforeScene: targetSceneId } : { position: 'end' })
+      }]
+    };
+  }
+  // 4. "move frame 8-A to day 2"
+  const mDay = text.match(/\b(?:move|put|place|shift)\b.*?\b(scene|frame|shot)s?\s*#?\s*([a-z0-9-]+)\b.*?\bto\s+day\s*(\d+)\b/i);
+  if (mDay) {
+    const src = resolveFrameOrSceneRef(mDay[2], mDay[1], days);
+    if (!src) return null;
+    const toDay = Number(mDay[3]);
+    return {
+      summary: `Moved ${mDay[1].toLowerCase()} ${mDay[2]} (Scene ${src.scene}) to Day ${toDay}`,
+      actions: [{ type: 'move_scene', scene: src.scene, toDay, position: 'end' }]
+    };
+  }
+  return null;
 }
 
 const LOCATION_SYNONYMS = [
